@@ -106,6 +106,7 @@ PY_RX = re.compile(r"/[A-Za-z0-9/._+-]{1,200}")
 SB_SAFE = re.compile(r"[A-Za-z0-9/._+ -]{1,400}")
 DEV_APP_RX = re.compile(r"/Applications/[A-Za-z0-9._+ -]{1,100}\.app")   # developer_app
 XCODE_SELECT_LINK = "/private/var/db/xcode_select_link"
+XCODE_LICENSE = "/Library/Preferences/com.apple.dt.Xcode.plist"   # the agreed-license record xcrun reads
 # mach services a tool needs (the kit's proven list) and the ones that reach the desktop session
 MACH_ALLOW = ("com.apple.system.opendirectoryd.libinfo", "com.apple.logd", "com.apple.system.notification_center",
               "com.apple.trustd", "com.apple.SecurityServer", "com.apple.system.logger", "com.apple.cfprefsd.daemon",
@@ -261,6 +262,9 @@ def box_profile(box: str, person: str, proxy_port: int, darwin_dir: str = "", ex
         "(allow file-read* " + " ".join(f"(subpath {sb(p)})" for p in SYSTEM_READ + (OPT + "/box", TOOLS_DIR) +
                                                 ((py_top,) if py_top else ()) + ((dev_app,) if dev_app else ())) + ")",
         "(deny file-read* " + " ".join(f"(subpath {sb(p)})" for p in SYSTEM_DENY) + ")",
+        # git, make and cc are xcrun shims: they refuse unless they can read that the Xcode
+        # license was agreed to, which macOS keeps in this one file
+        f"(allow file-read* (literal {sb(XCODE_LICENSE)}))",
         f"(allow file-read* (subpath {sb(real(kc.BOXCONF))}) (subpath {sb(own)}))",
         f"(allow file-read* (subpath {sb(home)}) (subpath {sb(real(kc.box_root(box)))}))",
         "(allow file-read* file-write* " + " ".join(f"(subpath {sb(p)})" for p in rw) + ")",

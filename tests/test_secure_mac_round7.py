@@ -485,3 +485,8 @@ def test_the_box_reads_nothing_that_tells_about_the_computer_and_its_owner():
     for d in ("/Library/Preferences", "/Library/Logs", "/Library/Receipts", "/Library/Application Support",
               "/private/var/db/receipts", "/Library/Keychains"):
         assert f'(subpath "{d}")' in deny
+    # one file comes back after the deny: xcrun shims (git, make, cc) refuse without the license record
+    lines = p.splitlines()
+    allow = '(allow file-read* (literal "/Library/Preferences/com.apple.dt.Xcode.plist"))'
+    assert allow in lines and lines.index(allow) > lines.index(deny)
+    assert sum("/Library/Preferences" in ln for ln in lines if ln.startswith("(allow")) == 1
