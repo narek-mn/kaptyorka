@@ -99,7 +99,7 @@ def test_every_dependency_has_a_probe_or_says_it_has_none():
         if d.probed:
             assert d.broken and d.off and d.feature, d.id
     # every tool kaptyorka reads internals of is listed
-    assert {d.tool for d in compat.DEPS} == {"claude-code", "opencode", "codex"}
+    assert {d.tool for d in compat.DEPS} == {"claude-code", "opencode", "codex", "kimi"}
 
 
 def test_a_sound_claude_install_passes_every_cheap_probe(home, sock, monkeypatch):

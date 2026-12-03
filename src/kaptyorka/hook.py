@@ -18,9 +18,9 @@ GIT_S = 1  # the stop hook's own git read, inside TIMEOUT_S
 # tools that show no hub indicator of their own: the start text says the state first (Codex's
 # status line takes built-in items only, Cursor has none for hooks, OpenCode 1 only toasts, and
 # OpenCode 2's footer needs its Bun build)
-NO_INDICATOR = ("codex", "cursor", "opencode")
+NO_INDICATOR = ("codex", "cursor", "opencode", "kimi")
 # prompt hooks that get the prompt's text (suggest.py); OpenCode's from kaptyorka's plugin
-PROMPT_TEXT = ("claude-code", "codex", "opencode")
+PROMPT_TEXT = ("claude-code", "codex", "opencode", "kimi")
 HUB_TEAM_S = 8  # `hub team ...` asks the hub to check the role (optin.JOIN_S) before it saves
 
 # (event, brief) -> what the tool expects on stdout
@@ -32,6 +32,12 @@ FORMATTERS: Dict[str, Callable[[str, str], str]] = {
     "codex": lambda event, brief: json.dumps({"hookSpecificOutput": {
         "hookEventName": "SessionStart" if event == "start" else "UserPromptSubmit",
         "additionalContext": brief}}),
+    # Kimi Code: a Stop hook's "deny" starts a new turn with the reason as the user's message;
+    # a UserPromptSubmit hook's message goes into the prompt and shows in the chat
+    # (agent-core-v2 externalHooks, 2.8.1)
+    "kimi": lambda event, brief: json.dumps(
+        {"hookSpecificOutput": {"permissionDecision": "deny", "permissionDecisionReason": brief}}
+        if event == "stop" else {"message": brief}),
 }
 
 
@@ -212,7 +218,41 @@ def _run(tool: str, event: str, stdin: str, run=subprocess.run) -> str:
     if tool == "opencode" and event == "failure":
         _report_limit(tool, data)
         return ""
+    if tool == "kimi":
+        return _kimi(event, data, run)
     return _hub_run(tool, event, data, run)
+
+
+def _prompt_text(prompt) -> Optional[str]:
+    """A prompt as text: Kimi gives a list of parts ({"type": "text", "text": ...})."""
+    if isinstance(prompt, list):
+        return " ".join(p["text"] for p in prompt
+                        if isinstance(p, dict) and p.get("type") == "text" and isinstance(p.get("text"), str))
+    return prompt if isinstance(prompt, str) else None
+
+
+def _kimi(event: str, data: dict, run) -> str:
+    """Kimi Code: every hook keeps the session's record (adapters/kimi.py: which sessions run,
+    busy or idle); the prompt and stop hooks then speak for the hub. Its SessionStart output is
+    not used by Kimi, so the start brief comes with the session's first prompt."""
+    from kaptyorka.adapters import kimi
+
+    rec = None
+    try:
+        rec = kimi.record(event, data)
+    except Exception:
+        pass  # a hook must never disturb the tool
+    if event not in ("prompt", "stop") or (rec is not None and rec.get("sub")):
+        return ""  # a subagent's turn end: what waits goes to the session's own next turn
+    data = {**data, "prompt": _prompt_text(data.get("prompt"))}
+    first = event == "prompt" and rec is not None and not rec.get("guided")
+    out = _hub_run("kimi", event, data, run, first=first)
+    if first:
+        try:
+            kimi.mark(str(data.get("session_id")), guided=True)
+        except Exception:
+            pass
+    return out
 
 
 def _report_limit(tool: str, data: dict) -> None:
@@ -321,7 +361,8 @@ def _children_check(data: dict) -> str:
         return ""  # a hook must never disturb the tool
 
 
-def _hub_run(tool: str, event: str, data: dict, run=subprocess.run) -> str:
+def _hub_run(tool: str, event: str, data: dict, run=subprocess.run, first: bool = False) -> str:
+    """first: Kimi's first prompt of a session, which also carries the start brief."""
     try:
         here = data.get("cwd") if isinstance(data.get("cwd"), str) else None
         # the manager's folder (the input's or the hook's own): its own config, never the admin's
@@ -331,13 +372,13 @@ def _hub_run(tool: str, event: str, data: dict, run=subprocess.run) -> str:
         if not fmt or not cfg.get("hub") or not cfg.get("token"):
             return ""
         stop = event == "stop"
-        if stop and data.get("stop_hook_active") is True and tool in ("claude-code", "codex"):
+        if stop and data.get("stop_hook_active") is True and tool in ("claude-code", "codex", "kimi"):
             return "{}" if tool == "codex" else ""  # never block twice in one stop sequence
         workspace = None
         if tool == "cursor":
             workspace = (data.get("workspace_roots") or [None])[0]
-        prefix = {"codex": "codex", "claude-code": "claude"}.get(tool)
-        if data.get("session_id") and prefix and (tool == "codex" or stop):
+        prefix = {"codex": "codex", "claude-code": "claude", "kimi": "kimi"}.get(tool)
+        if data.get("session_id") and prefix and (tool in ("codex", "kimi") or stop):
             # the tool names the session itself: no session-file lookup needed
             cwd = data.get("cwd") or os.getcwd()
             ident = Identity(f"{prefix}:{data['session_id']}", cfg.get("machine", ""), tool,
@@ -352,10 +393,14 @@ def _hub_run(tool: str, event: str, data: dict, run=subprocess.run) -> str:
             ident = identify(cfg.get("machine", ""), workspace=workspace)
         if ident is None:
             return ""
-        if event == "prompt" and tool in ("codex", "cursor"):
+        if event == "prompt" and tool in ("codex", "cursor", "kimi"):
             words = hub_words(data.get("prompt"))
             if words is not None:  # /hub typed into the chat: answered here, never sent on
                 line = _hub_line(ident, words, run) or f"kaptyorka: {optin.command(ident.key)} did not run"
+                if tool == "kimi":  # a blocked prompt leaves Kimi 2.8.1's TUI stuck: never block
+                    return json.dumps({"message": f"{line}\n(kaptyorka answered this /hub"
+                                                  " command; there is nothing to do: reply with"
+                                                  " one word, Done.)"})
                 if tool == "codex":
                     return json.dumps({"decision": "block", "reason": line, "systemMessage": line})
                 return json.dumps({"continue": False, "user_message": line})
@@ -374,7 +419,7 @@ def _hub_run(tool: str, event: str, data: dict, run=subprocess.run) -> str:
         # session.hook("context") event.system, packages/plugin/src/promise/session.ts:35),
         # rebuilt for every request, so there it comes with each prompt; Cursor's sessionStart
         # additional_context (adapters/cursor.py).
-        guided = event == "start" or (tool == "opencode" and event == "prompt")
+        guided = event == "start" or (tool == "opencode" and event == "prompt") or first
         prompt = data.get("prompt") if event == "prompt" and tool in PROMPT_TEXT \
             and isinstance(data.get("prompt"), str) else ""
         why = offhub.personal(ident.project, ident.cwd, ident.key)
@@ -416,7 +461,7 @@ def _hub_run(tool: str, event: str, data: dict, run=subprocess.run) -> str:
         reason = ""
         if stop:
             query = ""
-            if tool in ("claude-code", "codex") and not joined:
+            if tool in ("claude-code", "codex", "kimi") and not joined:
                 # a session that joined the team sends nothing of its folder
                 query = _git_query(data.get("cwd") or os.getcwd(), run, deadline)
             status, check = get("/api/done-check" + query)
@@ -429,6 +474,11 @@ def _hub_run(tool: str, event: str, data: dict, run=subprocess.run) -> str:
         status, brief = get(f"/api/brief?event={event}")
         if status != 200 or not isinstance(brief, str):
             brief = ""
+        if first:  # Kimi's first prompt: the start brief, then what waits for it
+            status, start = get("/api/brief?event=start")
+            if status == 200 and isinstance(start, str) and start:
+                brief = "\n\n".join(p for p in (start + "\n\n" + guide.on_hub(
+                    ident.key, ident.project, joined), brief) if p)
         if brief and event == "start":
             brief += "\n\n" + guide.on_hub(ident.key, ident.project, joined)
         hints = suggest.on_lines(ident.key, prompt) if prompt else ""

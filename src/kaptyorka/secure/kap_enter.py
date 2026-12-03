@@ -3,7 +3,7 @@
 rule from the launcher:  sudo -n /usr/local/libexec/kaptyorka/enter <tool> args...
 
 1. The person is the caller's user id from sudo.
-2. The tool is one of claude, opencode, codex, cursor-agent, git.
+2. The tool is one of claude, opencode, codex, cursor-agent, kimi, git.
 3. The real current folder is /srv/team/<person>/<name> or below, and <name> is a team folder
    of this person (folders.json, written only by hubchat-root).
 4. Tool flags pass through a short allow list; git's arguments pass as they are (git runs in
@@ -120,7 +120,7 @@ def main(argv) -> int:
             raise kc.Refuse(kc.unfinished_install())
         update_lock()
         if not argv:
-            raise kc.Refuse("usage: enter <claude|opencode|codex|cursor-agent|git> args...")
+            raise kc.Refuse("usage: enter <claude|opencode|codex|cursor-agent|kimi|git> args...")
         tool = argv[0]
         args = kc.filter_args(tool, argv[1:])
         try:

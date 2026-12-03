@@ -1,0 +1,36 @@
+# kaptyorka start: the team hub's Kimi hooks; box-exec puts this block back at every start
+[[hooks]]
+event = "SessionStart"
+command = "/usr/bin/python3 -I /opt/kaptyorka/box/current/helper.py hook kimi SessionStart"
+timeout = 15
+
+[[hooks]]
+event = "UserPromptSubmit"
+command = "/usr/bin/python3 -I /opt/kaptyorka/box/current/helper.py hook kimi UserPromptSubmit"
+timeout = 15
+
+[[hooks]]
+event = "TurnStarted"
+command = "/usr/bin/python3 -I /opt/kaptyorka/box/current/helper.py hook kimi TurnStarted"
+timeout = 15
+
+[[hooks]]
+event = "Stop"
+command = "/usr/bin/python3 -I /opt/kaptyorka/box/current/helper.py hook kimi Stop"
+timeout = 15
+
+[[hooks]]
+event = "Interrupt"
+command = "/usr/bin/python3 -I /opt/kaptyorka/box/current/helper.py hook kimi Interrupt"
+timeout = 15
+
+[[hooks]]
+event = "StopFailure"
+command = "/usr/bin/python3 -I /opt/kaptyorka/box/current/helper.py hook kimi StopFailure"
+timeout = 15
+
+[[hooks]]
+event = "SessionEnd"
+command = "/usr/bin/python3 -I /opt/kaptyorka/box/current/helper.py hook kimi SessionEnd"
+timeout = 15
+# kaptyorka end

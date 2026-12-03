@@ -1043,6 +1043,7 @@ def test_wallcheck_needs_every_managed_tool_file(tmp_path):
     want = {f"{wc.BOXCONF}/{r}" for r in shipped}
     want |= {"/etc/opencode/" + os.path.relpath(r, "opencode/etc") for r in shipped if r.startswith("opencode/etc/")}
     want.add("/etc/codex/requirements.toml")
+    want |= {"/etc/kimi/code/" + os.path.relpath(r, "kimi/etc") for r in shipped if r.startswith("kimi/etc/")}
     assert wc.BOXCONF == kc.BOXCONF and set(wc.MANAGED) == want
     v = {d: need | may for d, need, may in wc.view("alice", "alice")}
     assert v["/etc/opencode"] == {"opencode.json", "plugins"} and v["/etc/opencode/plugins"] == {"kaptyorka.js"}

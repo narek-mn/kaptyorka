@@ -50,7 +50,7 @@ INSTALLER = LIBEXEC + "/installer"
 INSTALLING = ETC + "/install-in-progress"
 MEMORY = "_memory"
 
-TOOLS = ("claude", "opencode", "codex", "cursor-agent", "git")
+TOOLS = ("claude", "opencode", "codex", "cursor-agent", "kimi", "git")
 
 # The canaries (4.6): one service holds them, enter proves them alive, wallcheck proves them gone.
 CANARY_MARK = b"KAPTYORKA-WALL-CANARY"
@@ -74,8 +74,12 @@ CANARY_PROC = "KAPTYORKA_WALL_CANARY_PROC"
 # Files of a team folder that can run code when the person opens the folder (7.2), at any depth.
 # TOOL_DIRS and TOOL_FILES: what an AI tool or an editor of the person's loads by itself when it
 # starts in the folder (OpenCode runs .opencode/plugin/*.js and opencode.json's plugins with no
-# prompt: red team round 3, finding 1). Everything inside a TOOL_DIR counts, at any depth.
-TOOL_DIRS = (".opencode", ".claude", ".codex", ".cursor", ".vscode", ".idea", ".zed", ".devcontainer")
+# prompt: red team round 3, finding 1). Everything inside a TOOL_DIR counts, at any depth. Kimi
+# Code: .kimi-code (its project mcp.json starts commands, local.toml can switch its approvals off,
+# agents/ can replace its whole system prompt) and .agents (agents/ and skills/ it loads with no
+# prompt); research 19, 3.6.
+TOOL_DIRS = (".opencode", ".claude", ".codex", ".cursor", ".kimi-code", ".agents", ".vscode", ".idea", ".zed",
+             ".devcontainer")
 TOOL_FILES = ("opencode.json", "opencode.jsonc", ".mcp.json", ".envrc", ".nvim.lua", ".nvimrc", ".exrc",
               ".dir-locals.el")
 # what a build or a version manager may run: listed by enter, hubchat list and remove, never covered
@@ -104,12 +108,12 @@ WATCH_MAX = 4000               # folders kaptyorka-guard watches per team folder
 HIDE_FILE = LIBEXEC + "/hide-empty"
 HIDE_JSON = LIBEXEC + "/hide-empty.json"
 HIDE_TMPFS = "kaptyorka-hide"
-SHIMS = LIBEXEC + "/shims"     # first on the person's PATH: claude, opencode, codex, cursor-agent
+SHIMS = LIBEXEC + "/shims"     # first on the person's PATH: claude, opencode, codex, cursor-agent, kimi
 
 # A box's tool sign-ins (red team round 3, finding 2): their current values are given to the
 # relay, which refuses any outgoing text that holds one, raw or encoded.
 SIGNIN_FILES = ("state/codex/auth.json", "state/opencode/data/opencode/auth.json", ".cursor/auth.json",
-                ".config/cursor/auth.json", ".ssh/id_ed25519")
+                ".config/cursor/auth.json", "state/kimi/credentials/kimi-code.json", ".ssh/id_ed25519")
 BOX_SECRETS = RUN + "/box-secrets"           # <box>: root:kaprelay-secrets 0640, read by the relay
 RELAY_GROUP = "kaprelay-secrets"             # the relay's only extra group; nobody is in it
 SECRETS_KEEP = 64                            # values kept per box (old ones too: a copy taken before a refresh)
@@ -373,6 +377,9 @@ LOCKED_FILES = (  # (source in /etc/kaptyorka/box, place in the box home): read-
     ("cursor/hooks.json", ".cursor/hooks.json"),
     ("cursor/sandbox.json", ".cursor/sandbox.json"),
     ("cursor/cli-config.json", ".cursor/cli-config.json"),
+    # Kimi's user MCP list (only the helper). Its config.toml stays writable: Kimi rewrites it at
+    # /login and /model (research 19, 3.4), so box-exec puts the hooks back in it at every start
+    ("kimi/mcp.json", "state/kimi/mcp.json"),
 )
 # OpenCode's global config folder must stay writable (D5), so the folders in it that would load
 # code or agents into every later chat are root-owned, empty and each its own read-only mount
@@ -380,7 +387,7 @@ LOCKED_FILES = (  # (source in /etc/kaptyorka/box, place in the box home): read-
 OPENCODE_LOCKED_DIRS = ("agent", "agents", "plugin", "plugins", "command", "commands", "mode", "modes",
                         "tool", "tools", "skill", "skills")
 OPENCODE_CFG = "state/opencode/cfg/opencode"
-STATE_DIRS = ("state/claude", "state/codex", "state/opencode", "state/ssh", ".cursor", ".cache")
+STATE_DIRS = ("state/claude", "state/codex", "state/opencode", "state/kimi", "state/ssh", ".cursor", ".cache")
 # /sys: ProtectKernelTunables= mounts the real /sys again over a TemporaryFileSystem=/sys
 # (measured, systemd 255), so each of its standard folders gets its own empty tmpfs instead. The
 # box keeps only the CPU list (the C library counts processors from it).
@@ -419,9 +426,10 @@ def box_props(person: str, box: str, runtime_max: str = "7d") -> List[str]:
         f"BindReadOnlyPaths={locked}",
         "ReadOnlyPaths=" + " ".join(f"-{home}/{OPENCODE_CFG}/{d}" for d in OPENCODE_LOCKED_DIRS),
         # the tools' own managed settings, which outrank every user and project file (slice 5):
-        # OpenCode's system folder, Codex's requirements
+        # OpenCode's system folder, Codex's requirements, Kimi's managed policy folder (Kimi Code
+        # 2.9 and later read it; it must be root's and not group- or other-writable)
         f"BindReadOnlyPaths={BOXCONF}/opencode/etc:/etc/opencode {BOXCONF}/codex/requirements.toml:"
-        "/etc/codex/requirements.toml",
+        f"/etc/codex/requirements.toml {BOXCONF}/kimi/etc:/etc/kimi/code",
         f"BindPaths={box_projects(box)}:{VIEW}/{person}",
         f"BindPaths={box_memory(box)}:{VIEW}/{person}/{MEMORY}",
         f"BindPaths={run}/tmp:/tmp {run}/vartmp:/var/tmp {run}/run:/run/kapbox",
@@ -498,6 +506,8 @@ MODEL_RX = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/\[\]@-]{0,99}")
 ID_RX = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 
 
+PROMPT_RX = re.compile(r"(?!-)[^\x00]{1,100000}", re.S)   # a prompt as a flag's value (kimi -p); never a flag
+
 def _choice(*xs):
     return re.compile("|".join(re.escape(x) for x in xs))
 
@@ -536,6 +546,19 @@ ARGS = {
         "optional": {"--resume": ID_RX},
         "refused_sub": {"login", "logout", "mcp", "update", "upgrade", "install-shell-integration",
                         "uninstall-shell-integration"},
+    },
+    # Kimi Code 2.8.1 (kimi --help, research 19, 3.1). Not offered: --yolo/-y, --auto, --yes,
+    # --auto-approve (approvals off), --skills-dir, --agent-file, --add-dir (code or folders from
+    # outside the team folder), --environment (a remote machine). Signing in is /login in its
+    # window; `kimi login`, its servers (web, acp, rc) and its own updater are not offered.
+    "kimi": {
+        "flags": {"-c", "--continue", "-h", "--help", "-V", "--version", "--plan"},
+        "valued": {"-m": MODEL_RX, "--model": MODEL_RX, "-p": PROMPT_RX, "--prompt": PROMPT_RX,
+                   "--output-format": _choice("text", "stream-json"), "--agent": ID_RX},
+        "optional": {"-S": ID_RX, "--session": ID_RX, "-r": ID_RX, "--resume": ID_RX},
+        "refused_sub": {"login", "logout", "web", "acp", "rc", "remote", "vis", "app", "install-desktop",
+                        "upgrade", "update", "migrate", "import-sessions", "provider", "exec-server",
+                        "__plugin_run_node", "__update_download"},
     },
 }
 

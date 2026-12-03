@@ -78,8 +78,8 @@ CALL_TIMEOUT = 35     # one relay call (its hub exchange is at most 30 s)
 CHAT_RX = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._:@-]{0,127}")
 NAME_RX = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,63}")
 PERSON_RX = re.compile(r"[a-z_][a-z0-9_-]{0,30}")
-TOOL_PREFIX = {"claude": "claude-code", "codex": "codex", "cursor": "cursor", "opencode": "opencode"}
-TOOL_NAMES = ("claude", "node", "codex", "cursor-agent", "opencode")   # process names of the tools
+TOOL_PREFIX = {"claude": "claude-code", "codex": "codex", "cursor": "cursor", "opencode": "opencode", "kimi": "kimi"}
+TOOL_NAMES = ("claude", "node", "codex", "cursor-agent", "opencode", "kimi", "kimi-code")   # process names of the tools
 OC_OPEN_S = 1800      # such a session counts as open this long after its last step (adapters/opencode.py)
 SERVICE_RETRY_S = 60  # the box's OpenCode V2 service: started again at most this often
 MEMORY = "_memory"
@@ -280,6 +280,14 @@ def hook_out(tool: str, event: str, text: str) -> str:
     name = {"start": "SessionStart", "prompt": "UserPromptSubmit"}.get(event, event)
     if tool in ("claude", "codex"):
         return json.dumps({"hookSpecificOutput": {"hookEventName": name, "additionalContext": text}})
+    if tool == "kimi":
+        # Kimi Code 2.8.1 (the same shapes as hook.py's): a UserPromptSubmit hook's message goes
+        # into the prompt; a Stop hook's "deny" starts one more turn with the reason as the
+        # person's message. Its SessionStart output is not used.
+        if event == "stop":
+            return json.dumps({"hookSpecificOutput": {"permissionDecision": "deny",
+                                                      "permissionDecisionReason": text}})
+        return json.dumps({"message": text}) if event == "prompt" else ""
     return text
 
 
@@ -288,6 +296,10 @@ EVENTS = {  # tool event name -> start | prompt | stop | end
     "sessionStart": "start", "beforeSubmitPrompt": "prompt", "stop": "stop", "sessionEnd": "end",
     "start": "start", "prompt": "prompt", "end": "end",   # kaptyorka's OpenCode plugin says these
 }
+# Kimi Code's own events besides those (files/box/kimi/hooks.toml): a turn begins (a subagent's
+# too: origin_name "subagent"), and the two that end a turn in place of Stop
+KIMI_EVENTS = {"TurnStarted": "turn", "Interrupt": "halt", "StopFailure": "halt"}
+KIMI_SUB_S = 3600   # a subagent whose end was never heard is forgotten after this long
 
 
 def standing_rule() -> str:
@@ -337,7 +349,8 @@ def hook(tool: str, event_name: str, stdin: str, env=os.environ, state: str = ST
         return hook_out(tool, "", "")
     if not isinstance(data, dict):
         return hook_out(tool, "", "")
-    event = EVENTS.get(event_name) or EVENTS.get(str(data.get("hook_event_name") or ""), "")
+    event = ((KIMI_EVENTS.get(event_name) if tool == "kimi" else None) or EVENTS.get(event_name)
+             or EVENTS.get(str(data.get("hook_event_name") or ""), ""))
     chat = chat_id(tool, data)
     cwd = data.get("cwd")
     if not isinstance(cwd, str):  # Cursor names its workspace instead
@@ -373,7 +386,24 @@ def hook(tool: str, event_name: str, stdin: str, env=os.environ, state: str = ST
         pid, named = chat_pid(tool, env, os.getppid())
         if named:  # only a process proven to be the tool says whether the chat still runs
             rec["pid"], rec["pstart"] = pid, proc_start(pid)
-    rec["state"] = {"start": "idle", "prompt": "busy", "stop": "idle", "end": "ended"}[event]
+    sub = False
+    if tool == "kimi":
+        # a subagent's turns fire TurnStarted and Stop under the session's id; only its
+        # TurnStarted says so. While one runs, the next turn end is taken for its: never the
+        # chat's state, never a delivery (adapters/kimi.py, measured on Kimi Code 2.8.1)
+        subs = [x for x in rec.get("subs") or [] if isinstance(x, (int, float)) and now - x < KIMI_SUB_S]
+        if event == "turn" and data.get("origin_name") == "subagent":
+            subs.append(now)
+            sub = True
+        elif event in ("stop", "halt") and subs:
+            subs.pop(0)
+            sub = True
+        rec["subs"] = subs
+        if event == "start":
+            rec.pop("guided", None)   # a new or resumed session: the brief again at its first prompt
+    if not sub:
+        rec["state"] = {"start": "idle", "prompt": "busy", "stop": "idle", "end": "ended",
+                        "turn": "busy", "halt": "idle"}[event]
     try:
         write_record(state, rec)
     except OSError:
@@ -381,6 +411,26 @@ def hook(tool: str, event_name: str, stdin: str, env=os.environ, state: str = ST
     door = door or relay_socket(box_name())
     caller = {"chat": chat, "project": place[1]}
     text = ""
+    if tool == "kimi":
+        # Kimi uses no SessionStart output: the start brief comes with the session's first
+        # prompt; what came meanwhile with each prompt, and at a turn's end as one more turn
+        # (pull only: nothing reaches a Kimi terminal from outside). Never twice in one stop.
+        if sub or event not in ("prompt", "stop") or (event == "stop" and data.get("stop_hook_active") is True):
+            return hook_out(tool, event, "")
+        parts = []
+        if event == "prompt" and not rec.get("guided"):
+            got = relay_call(door, "brief", caller, HOOK_TIMEOUT)
+            brief = got.get("result", {}).get("text", "") if got.get("ok") else ""
+            parts += [standing_rule(), brief]
+            if got.get("ok"):
+                rec["guided"] = True
+                try:
+                    write_record(state, rec)
+                except OSError:
+                    pass
+        got = relay_call(door, "inbox", caller, HOOK_TIMEOUT)
+        parts.append(messages_text(got.get("result", {}).get("messages")) if got.get("ok") else "")
+        return hook_out(tool, event, "\n\n".join(t for t in parts if t))
     if event == "start":
         got = relay_call(door, "brief", caller, HOOK_TIMEOUT)
         brief = got.get("result", {}).get("text", "") if got.get("ok") else ""
@@ -399,7 +449,8 @@ def hook(tool: str, event_name: str, stdin: str, env=os.environ, state: str = ST
 def deliver(rec: dict, text: str, timeout: float = 5, home: str = "") -> str:
     """One message into a chat, the tool's own way: Claude Code's mailbox socket; OpenCode's own
     server (prompt_async on a V1 window's, POST /api/session/<id>/prompt on the box's V2
-    service); the chat's own Codex app-server (turn/steer, else turn/start). Cursor has none.
+    service); the chat's own Codex app-server (turn/steer, else turn/start). Cursor and Kimi
+    have none (a Kimi chat gets it at its next prompt or turn end).
     Returns how; raises OSError, ValueError or tw.RpcError when the chat cannot take it (then it
     waits for the chat's next turn, through inbox)."""
     tool = rec.get("tool", "claude")

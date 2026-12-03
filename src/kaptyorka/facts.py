@@ -17,7 +17,8 @@ GIT_TTL_S = 30
 GIT_BUDGET_S = 2
 VERSION_TTL_S = 600
 LOGGED_OUT_TTL_S = 60  # a "not logged in" is checked again soon: the person may log in
-COMMANDS = {"claude-code": "claude", "opencode": "opencode", "codex": "codex", "cursor": "cursor-agent"}
+COMMANDS = {"claude-code": "claude", "opencode": "opencode", "codex": "codex", "cursor": "cursor-agent",
+            "kimi": "kimi"}
 _cache: Dict[Tuple[str, str], Tuple[float, object]] = {}
 _jetpack_seen: Dict[str, tuple] = {}  # dpkg status path: ((mtime, size), version)
 
@@ -105,6 +106,10 @@ def _rules_in_place(adapter, home: Path) -> bool:
                                  tool, (("stop", "stop"),), False)
     if tool == "opencode":
         return (home / ".config" / "opencode" / "plugins" / "kaptyorka.js").exists()
+    if tool == "kimi":  # its first prompt's hook brings the start brief
+        from kaptyorka.adapters.kimi import configured
+
+        return configured(home)
     return False
 
 
@@ -123,7 +128,7 @@ def harness(adapters: list, home: Path, skills_current: Optional[bool] = False) 
     return out
 
 
-INDICATOR_TOOLS = ("claude-code", "opencode")  # Codex and Cursor have no place for one
+INDICATOR_TOOLS = ("claude-code", "opencode")  # Codex, Cursor and Kimi have no place for one
 
 
 def machine(adapters: list, run=subprocess.run, platform: str = sys.platform,

@@ -2,7 +2,7 @@
 same commands as on Linux (kap_setup.py, which hands over here on a Mac):
 
   install --personal '<https invite link>' [--name NAME] [--person NAME] [--claude-token-file FILE]
-          [--runtime-max 7d] [--tools claude,codex,cursor-agent|none] [--python PATH]
+          [--runtime-max 7d] [--tools claude,codex,cursor-agent,kimi|none] [--python PATH]
   rejoin '<new https invite link>' [--name NAME]
   repair
   update-tools [claude codex ...]
@@ -147,9 +147,9 @@ def preflight(person: str, py: str):
                        "/Library/LaunchAgents/kaptyorka.plist") if os.path.lexists(pw.pw_dir + p)]
     for rc in RC_FILES:
         text = ks._read_nofollow(f"{pw.pw_dir}/{rc}")
-        if re.search(r"^\s*(alias\s+(claude|codex|opencode|cursor-agent|git)=|(function\s+)?(claude|codex|opencode|cursor-agent)\s*\(\))",
+        if re.search(r"^\s*(alias\s+(claude|codex|opencode|cursor-agent|kimi|git)=|(function\s+)?(claude|codex|opencode|cursor-agent|kimi)\s*\(\))",
                      text, re.M):
-            stop.append(f"{pw.pw_dir}/{rc} defines its own claude/codex/opencode/cursor-agent; it would win over the "
+            stop.append(f"{pw.pw_dir}/{rc} defines its own claude/codex/opencode/cursor-agent/kimi; it would win over the "
                         "launcher: remove it first")
         if "kaptyorka" in text:
             old.append(f"~/{rc} mentions kaptyorka")
@@ -181,7 +181,7 @@ def install_code(ver: str, py: str) -> None:
         kr.write_file(f"{kc.LIBEXEC}/{name}", program_text(src, py), mode)
     ks.copy(os.path.join(FILES, "hubchat"), "/usr/local/bin/hubchat", 0o755)
     kr.mkdir(kc.SHIMS, 0o755)
-    for tool in ("claude", "opencode", "codex", "cursor-agent"):
+    for tool in ("claude", "opencode", "codex", "cursor-agent", "kimi"):
         kr.write_file(f"{kc.SHIMS}/{tool}", f"#!/bin/sh\n# kaptyorka: {tool} through the launcher (a team folder: the box)\n"
                                             f"exec {kc.LIBEXEC}/launch {tool} \"$@\"\n", 0o755)
     kr.mkdir(kc.OPT, 0o755)
@@ -548,7 +548,7 @@ def install(a) -> int:
         "     \"Permission denied\" in team folders.",
         "  2. Make a folder a team folder:   hubchat add ~/path/to/folder",
         "     or get a repository as one:    hubchat add <git URL>",
-        "  3. cd into it and run claude, codex, opencode or cursor-agent as usual.",
+        "  3. cd into it and run claude, codex, opencode, cursor-agent or kimi as usual.",
         *([] if v["claude"] else ["  Claude in the box has no token yet: run  claude setup-token  as yourself, then",
                                   "  hubchat token-rotate  and paste it."]),
         *([f"  Delete the token file now: rm {kc.shown(a['--claude-token-file'], 200)}"]
@@ -682,7 +682,7 @@ def remove(a) -> int:
                 pass
         km.run(["/usr/bin/dscacheutil", "-flushcache"], check=False)
     say("Removed." if not failed else "Removed, except:", *[f"  {f}" for f in failed],
-        "Open a new terminal: then claude, codex, opencode and cursor-agent are your own again everywhere.",
+        "Open a new terminal: then claude, codex, opencode, cursor-agent and kimi are your own again everywhere.",
         *([] if delete_home else ["The box homes and the team memory were kept. To delete them:",
                                   f"  sudo rm -rf {kc.TEAM} {km.TEAMAREA}"]),
         "Your home folder keeps its mode (700 if the install closed it); macOS's own is 750: chmod 750 ~ gives it back.",

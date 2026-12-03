@@ -364,7 +364,7 @@ def session_key(environ: Mapping) -> str:
     if environ.get(OPENCODE_SESSION):
         return f"opencode:{environ[OPENCODE_SESSION]}"
     key = str(environ.get(SESSION_KEY) or "")
-    return key if key.split(":", 1)[0] in ("opencode", "codex", "cursor") and ":" in key else ""
+    return key if key.split(":", 1)[0] in ("opencode", "codex", "cursor", "kimi") and ":" in key else ""
 
 
 def come_back(key: str) -> str:

@@ -9,7 +9,7 @@
 # person's view of a team folder covers its tool files (kaptyorka-guard).
 tool=$1
 case $tool in
-  claude|opencode|codex|cursor-agent|git) shift ;;
+  claude|opencode|codex|cursor-agent|kimi|git) shift ;;
   *) echo "launch: unknown tool" >&2; exit 2 ;;
 esac
 here=$(pwd -P 2>/dev/null) || here=

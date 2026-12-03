@@ -28,6 +28,22 @@ Vendor docs for each method:
                 https://opencode.ai/v2/install (the same script options)
   cursor-agent  https://cursor.com/docs/cli/installation  "curl https://cursor.com/install -fsS | bash"
                 (no version option: it installs the version the script names)
+  kimi          https://moonshotai.github.io/kimi-code/en/guides/getting-started
+                "curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash"; --version V,
+                KIMI_INSTALL_DIR (default ~/.kimi-code, program bin/kimi), KIMI_NO_MODIFY_PATH (the
+                script's usage text). It installs Kimi Code CLI as one native program (Node inside,
+                so the box needs no Node of its own; the npm package would need Node 22.19 or newer
+                on the computer, which the box sees only from /usr), checked by the SHA-256 the same
+                server's manifest names; the files come from cdn.kimi.com.
+
+Kimi's forced upgrade (research 19, 3.5; Kimi Code 2.8.1 forced.ts): at every terminal start Kimi
+asks api.kimi.com for the lowest version it still accepts; when the box's is lower, it shows an
+upgrade screen that KIMI_CODE_NO_AUTO_UPDATE does not turn off. It cannot update itself in the box
+(/opt/kap-tools is read-only, code.kimi.com is not on the box's list), so the screen says so and
+offers "Skip" after 10 seconds; nothing hangs, but the person must choose (the fix: hubchat
+update-tools kimi; docs/secure-mode.md, Kimi). A chat started from the page or a script with -p
+never shows it (only the terminal UI checks). The daily update keeps the box at Kimi's newest version, so the screen shows only between a raise of
+that minimum and the next daily update (or longer while a Kimi chat runs: the switch waits).
 """
 import grp
 import hashlib
@@ -50,14 +66,14 @@ else:
     import kaproot as kr
 
 Refuse = kc.Refuse
-NAMES = ("claude", "codex", "opencode", "cursor-agent")
+NAMES = ("claude", "codex", "opencode", "cursor-agent", "kimi")
 RECORD = kc.ETC + "/tools.json"
 MAC = sys.platform == "darwin"   # macOS (TEST VERSION): a role account in a Seatbelt profile, no unit
 LOCK = kc.RUN + "/tools.lock" if MAC else "/run/kaptyorka-tools.lock"
 STAGE_TOP = "/var/lib"       # systemd's StateDirectory= place; a DynamicUser's is in STAGE_TOP/private
 RUNDIR = "/run/kaptyorka"
 VER_RX = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]{1,30})?")
-SPEC_RX = re.compile(r"(claude|codex|opencode|cursor-agent)(?:=([0-9]+(?:\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]{1,30})?)?))?")
+SPEC_RX = re.compile(r"(claude|codex|opencode|cursor-agent|kimi)(?:=([0-9]+(?:\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]{1,30})?)?))?")
 GOT_RX = re.compile(r"(?<![0-9.])([0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+][0-9A-Za-z.]{1,40})?)")
 MAX_BYTES = 1536 << 20       # one tool's folder at most
 MAX_FILES = 20000
@@ -77,6 +93,15 @@ VENDOR = {
                   ".opencode/bin/opencode", "file"),
     "cursor-agent": ("https://cursor.com/install", ("cursor.com", "downloads.cursor.com"),
                      ".local/bin/cursor-agent", "dir"),
+    "kimi": ("https://code.kimi.com/kimi-code/install.sh", ("code.kimi.com", "cdn.kimi.com"),
+             ".kimi-code/bin/kimi", "file"),
+}
+# Hosts a tool's chats need that a box made before the tool came may lack (its egress-allow is
+# written once, from egress-base): added to every box when the tool is installed. Kimi Code: its
+# model API and sign-in, mainland and global (research 19, 3.2), and Moonshot's Open Platform
+# for API keys. Not code.kimi.* (updates), telemetry-logs.kimi.* or code-rc.kimi.* (Remote Control).
+TOOL_HOSTS = {
+    "kimi": ("api.kimi.com", "auth.kimi.com", "api.kimi.ai", "auth.kimi.ai", "api.moonshot.cn", "api.moonshot.ai"),
 }
 
 # The script the unit runs: fixed text; the tool, URL and version come in as checked variables.
@@ -88,12 +113,13 @@ case "$KAP_TOOL" in
   codex) CODEX_NON_INTERACTIVE=1 CODEX_RELEASE="${KAP_VERSION:-latest}" sh install.sh ;;
   opencode|opencode2) bash install.sh --no-modify-path ${KAP_VERSION:+--version "$KAP_VERSION"} ;;
   cursor-agent) bash install.sh ;;
+  kimi) KIMI_NO_MODIFY_PATH=1 KIMI_INSTALL_DIR="$HOME/.kimi-code" bash install.sh ${KAP_VERSION:+--version "$KAP_VERSION"} ;;
 esac
 "$HOME/$KAP_PROGRAM" --version > "$HOME/.kap-version" 2>&1 || true
 '''
 
 # Where a person's own copy of a tool usually is: looked at by name only (never run, never read)
-PERSON_BIN = (".local/bin", ".opencode/bin", "bin", ".npm-global/bin", ".bun/bin", ".yarn/bin", ".cargo/bin")
+PERSON_BIN = (".local/bin", ".opencode/bin", ".kimi-code/bin", "bin", ".npm-global/bin", ".bun/bin", ".yarn/bin", ".cargo/bin")
 SYSTEM_BIN = ("/usr/local/bin", "/usr/bin", "/bin", "/snap/bin", "/opt/homebrew/bin", "/home/linuxbrew/.linuxbrew/bin")
 
 
@@ -108,7 +134,7 @@ def parse_specs(text: str):
             continue
         m = SPEC_RX.fullmatch(part)
         if not m:
-            raise Refuse(f"{kc.shown(part, 40)}: a tool is claude, codex, opencode or cursor-agent, with =VERSION "
+            raise Refuse(f"{kc.shown(part, 40)}: a tool is claude, codex, opencode, cursor-agent or kimi, with =VERSION "
                          "(like codex=0.172.0, or opencode=2 for OpenCode 2) if you want one version")
         if m.group(2) and m.group(1) != "opencode" and not VER_RX.fullmatch(m.group(2)):
             raise Refuse(f"{kc.shown(part, 40)}: a version looks like 1.2.3")
@@ -333,6 +359,32 @@ def activate(tool: str, got: str, inner: str, digest: str, url: str) -> None:
         rec[tool]["previous_program"] = old_program
     save_record(rec)
     prune(tool, {got, old})
+    if not old:   # its first install only: a host the person took off later stays off
+        add_tool_hosts(tool)
+
+
+def add_tool_hosts(tool: str) -> list:
+    """The tool's own hosts (TOOL_HOSTS) on every box's allow list that lacks them; the boxes
+    changed. A host the list already names, on any line, is left as it is."""
+    hosts = TOOL_HOSTS.get(tool, ())
+    changed = []
+    try:
+        boxes = sorted(b for b in os.listdir(kc.BOXES) if kc.BOX_RX.fullmatch(b))
+    except OSError:
+        return changed
+    for box in boxes:
+        path = f"{kc.BOXES}/{box}/egress-allow"
+        if not os.path.isfile(path) or os.path.islink(path):
+            continue
+        text = kr.read_text(path)
+        have = kc.parse_allow(text)
+        add = [h for h in hosts if 443 not in have.get(h, set())]
+        if add:
+            text = (text if not text or text.endswith("\n") else text + "\n") + "".join(
+                f"{h}  # {tool} (added when it was installed)\n" for h in add)
+            kr.write_file(path, text)
+            changed.append(box)
+    return changed
 
 
 def people() -> list:

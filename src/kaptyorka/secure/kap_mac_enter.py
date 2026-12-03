@@ -3,7 +3,7 @@
 reached only through the sudo rule from the launcher:  sudo -n /usr/local/libexec/kaptyorka/enter <tool> args...
 
 1. The person is the caller's user id from sudo; the tool one of claude, opencode, codex,
-   cursor-agent, git. OpenCode's server listens on the box's one OpenCode port (kap_mac).
+   cursor-agent, kimi, git. OpenCode's server listens on the box's one OpenCode port (kap_mac).
 2. The real current folder is /Users/Shared/kaptyorka/<person>/<name> or below, and <name> is a
    team folder of this person (folders.json, written only by hubchat-root).
 3. Tool flags pass through the same short allow list as on Linux.
@@ -194,7 +194,7 @@ def main(argv) -> int:
             raise kc.Refuse(kc.unfinished_install())
         ke.update_lock()
         if not argv:
-            raise kc.Refuse("usage: enter <claude|opencode|codex|cursor-agent|git> args...")
+            raise kc.Refuse("usage: enter <claude|opencode|codex|cursor-agent|kimi|git> args...")
         tool = argv[0]
         args = kc.filter_args(tool, argv[1:])
         try:

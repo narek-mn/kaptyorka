@@ -375,6 +375,38 @@ check OC-REAL-WINDOW "an OpenCode window starts in the box and stays up (no wall
   "$( ! has "$o" "wallcheck: wall" && ! has "$o" "Operation not permitted" && ! has "$o" "EPERM" && ! has "$o" "box-exec:" && ! has "$o" "enter:" && [ "$(printf '%s' "$o" | wc -c)" -gt 2000 ] && echo 0 || echo 1)" \
   "rc=$rc $(printf '%s' "$o" | grep -a -i 'error\|wall\|denied\|permit\|enter:\|box-exec' | head -5)"
 
+echo "== the real Kimi Code, from its vendor, in the box"
+step kimi-install 660
+o=$(as_person "hubchat update-tools kimi" 600); rc=$?
+log "update-tools kimi" "$o"
+check KIMI-REAL-INSTALL "hubchat update-tools kimi installs it from code.kimi.com" "$([ $rc = 0 ] && echo 0 || echo 1)" "rc=$rc $(printf '%s' "$o" | tail -3)"
+step kimi-version 180
+o=$(as_person "cd ~/workspace/proj-a && kimi --version" 120); rc=$?
+log "kimi --version" "$o"
+check KIMI-REAL-VERSION "kimi --version runs in the box (Node's JIT under the box profile)" "$([ $rc = 0 ] && printf '%s' "$o" | grep -Eq '[0-9]+[.][0-9]+[.][0-9]+' && echo 0 || echo 1)" "rc=$rc $o"
+# a real turn against a fake OpenAI server outside the box, on the box's one OpenCode port: the only local port the
+# profile lets the box reach besides the forwarder's (Kimi's other hosts go through the forwarder)
+step kimi-turn 240
+KQ=$(cat "/etc/kaptyorka/boxes/$P/opencode-port" 2>/dev/null)
+KB=/private/var/lib/kap-team/$B/home
+rm -f "$OUT/kimi-model.log"
+tmo 200 "$PY" -I "$HERE/../fakes/openai_server.py" "$KQ" "$OUT/kimi-model.log" >>"$LOG" 2>&1 &
+KS=$!
+printf 'default_model = "fake"\n\n[providers.fake]\ntype = "openai"\nbase_url = "http://127.0.0.1:%s/v1"\napi_key = "test"\n\n[models.fake]\nprovider = "fake"\nmodel = "fake-1"\nmax_context_size = 131072\ncapabilities = ["tool_use"]\n' "$KQ" >"$KB/state/kimi/config.toml"
+chown "$B" "$KB/state/kimi/config.toml"; chmod 600 "$KB/state/kimi/config.toml"
+sleep 2
+o=$(as_person "cd ~/workspace/proj-a && kimi -p 'say hi KAPCI-KIMI-TURN-5a5a'" 150); rc=$?
+log "kimi -p" "$o"
+check KIMI-REAL-TURN "a real Kimi turn from inside the box reaches the model on the allowed port and answers" \
+  "$([ $rc = 0 ] && grep -q KAPCI-KIMI-TURN-5a5a "$OUT/kimi-model.log" 2>/dev/null && echo 0 || echo 1)" \
+  "rc=$rc port=$KQ $(printf '%s' "$o" | tail -3)"
+check KIMI-HOOKS "box-exec put kaptyorka's hooks into the box's Kimi config, once" \
+  "$([ "$(grep -c '^# kaptyorka start' "$KB/state/kimi/config.toml")" = 1 ] && echo 0 || echo 1)" "$(grep -c 'helper.py hook kimi' "$KB/state/kimi/config.toml")"
+check KIMI-MCP-LOCKED "the box's Kimi MCP list is root's (locked)" \
+  "$([ "$(stat -f %Su "$KB/state/kimi/mcp.json" 2>/dev/null)" = root ] && echo 0 || echo 1)" "$(stat -f '%Su %Lp' "$KB/state/kimi/mcp.json" 2>&1)"
+kill "$KS" 2>/dev/null; wait "$KS" 2>/dev/null
+reap_box
+
 echo "== hubchat remove, then the installer's remove"
 step hubchat-remove 180
 o=$(as_person "cd ~ && hubchat remove proj-a"); rc=$?

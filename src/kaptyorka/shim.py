@@ -229,8 +229,9 @@ async def _serve(cfg: dict, workspace: Optional[str]) -> None:
         async def identify() -> None:
             # Retried on each call until found: Claude Code may start the shim before it
             # writes its session file.
-            # Claude Code rewrites its session id on /clear and /resume, so it is re-read each call.
-            if found["ident"] and found["ident"].tool != "claude-code" \
+            # Claude Code rewrites its session id on /clear and /resume, and Kimi's /new starts
+            # another session in the same process, so those are re-read each call.
+            if found["ident"] and found["ident"].tool not in ("claude-code", "kimi") \
                     and found["ident"].machine == _machine(cfg):  # a new name: found again
                 return
             ident = await anyio.to_thread.run_sync(
