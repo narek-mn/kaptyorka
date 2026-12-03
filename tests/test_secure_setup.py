@@ -188,6 +188,7 @@ def test_by_hand_values_still_work_for_tests(steps, monkeypatch, tmp_path):
 
 def test_the_command_line_takes_the_link_as_the_second_word(monkeypatch):
     got = {}
+    monkeypatch.setattr(setup.sys, "platform", "linux")   # on a Mac main hands over to kap_mac_setup
     monkeypatch.setattr(setup.os, "geteuid", lambda: 0)
     monkeypatch.setattr(setup, "install", lambda a: got.update(a) or 0)
     link = f"https://hub:8444/i/abc#sha256={FP}"

@@ -385,18 +385,23 @@ o=$(as_person "cd ~/workspace/proj-a && kimi --version" 120); rc=$?
 log "kimi --version" "$o"
 check KIMI-REAL-VERSION "kimi --version runs in the box (Node's JIT under the box profile)" "$([ $rc = 0 ] && printf '%s' "$o" | grep -Eq '[0-9]+[.][0-9]+[.][0-9]+' && echo 0 || echo 1)" "rc=$rc $o"
 # a real turn against a fake OpenAI server outside the box, on the box's one OpenCode port: the only local port the
-# profile lets the box reach besides the forwarder's (Kimi's other hosts go through the forwarder)
+# profile lets the box reach besides the forwarder's (Kimi's other hosts go through the forwarder). The server runs
+# as the box user: pf answers on that port only from a listener of the box itself (kap_mac.pf_rules; OC-ROOT-BLOCKED
+# shows a root one gets nothing through). The person's home is 700 now, so the script and its log sit in /private/tmp.
 step kimi-turn 240
 KQ=$(cat "/etc/kaptyorka/boxes/$P/opencode-port" 2>/dev/null)
 KB=/private/var/lib/kap-team/$B/home
-rm -f "$OUT/kimi-model.log"
-tmo 200 "$PY" -I "$HERE/../fakes/openai_server.py" "$KQ" "$OUT/kimi-model.log" >>"$LOG" 2>&1 &
+KD=$(mktemp -d /private/tmp/kapci-kimi-model.XXXXXX); chmod 755 "$KD"
+cp "$HERE/../fakes/openai_server.py" "$KD/openai_server.py"; chmod 644 "$KD/openai_server.py"
+: >"$KD/model.log"; chown "$B" "$KD/model.log"; chmod 600 "$KD/model.log"
+(cd /private/tmp && tmo 200 sudo -n -u "$B" "$PY" -I "$KD/openai_server.py" "$KQ" "$KD/model.log" >>"$LOG" 2>&1) &
 KS=$!
 printf 'default_model = "fake"\n\n[providers.fake]\ntype = "openai"\nbase_url = "http://127.0.0.1:%s/v1"\napi_key = "test"\n\n[models.fake]\nprovider = "fake"\nmodel = "fake-1"\nmax_context_size = 131072\ncapabilities = ["tool_use"]\n' "$KQ" >"$KB/state/kimi/config.toml"
 chown "$B" "$KB/state/kimi/config.toml"; chmod 600 "$KB/state/kimi/config.toml"
 sleep 2
 o=$(as_person "cd ~/workspace/proj-a && kimi -p 'say hi KAPCI-KIMI-TURN-5a5a'" 150); rc=$?
 log "kimi -p" "$o"
+cp "$KD/model.log" "$OUT/kimi-model.log" 2>/dev/null
 check KIMI-REAL-TURN "a real Kimi turn from inside the box reaches the model on the allowed port and answers" \
   "$([ $rc = 0 ] && grep -q KAPCI-KIMI-TURN-5a5a "$OUT/kimi-model.log" 2>/dev/null && echo 0 || echo 1)" \
   "rc=$rc port=$KQ $(printf '%s' "$o" | tail -3)"
@@ -406,6 +411,7 @@ check KIMI-MCP-LOCKED "the box's Kimi MCP list is root's (locked)" \
   "$([ "$(stat -f %Su "$KB/state/kimi/mcp.json" 2>/dev/null)" = root ] && echo 0 || echo 1)" "$(stat -f '%Su %Lp' "$KB/state/kimi/mcp.json" 2>&1)"
 kill "$KS" 2>/dev/null; wait "$KS" 2>/dev/null
 reap_box
+rm -rf "$KD"
 
 echo "== hubchat remove, then the installer's remove"
 step hubchat-remove 180

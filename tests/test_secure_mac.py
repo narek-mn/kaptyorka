@@ -347,11 +347,39 @@ def test_wallcheck_m13_names_owner_group_and_mode(tmp_path):
     assert mw.team_problem(str(d), OSError(E.EPERM, "x")) == f"{d} gave EPERM"
 
 
-def test_wallcheck_m10_keeps_standard_error_and_refuses_off_a_mac(capfd):
-    # off a Mac there is no sandbox_init: no second profile, and descriptor 2 is left as it was
-    assert mw.nested_sandbox_applies() is False
+class _FakeSandboxInit:
+    """sandbox_init as the box sees it: refused, with its line on descriptor 2. Never the real
+    one here: on a Mac it would put this pytest worker, and every process it starts after, in a
+    sandbox (CI: the shim tests later on the same worker lost their identity)."""
+    def __init__(self, ok):
+        self.ok, self.calls = ok, 0
+
+    def __call__(self, profile, flags, err):
+        self.calls += 1
+        os.write(2, b"sandbox initialization failed: Operation not permitted\n")
+        return 0 if self.ok else -1
+
+
+class _FakeLib:
+    def __init__(self, fn):
+        self.sandbox_init = fn
+
+
+@pytest.mark.parametrize("ok", [False, True])
+def test_wallcheck_m10_keeps_standard_error_and_says_what_sandbox_init_answered(capfd, monkeypatch, ok):
+    fn = _FakeSandboxInit(ok)
+    monkeypatch.setattr(mw.ctypes, "CDLL", lambda path: _FakeLib(fn))
+    assert mw.nested_sandbox_applies() is ok and fn.calls == 1
     print("still here", file=sys.stderr, flush=True)
-    assert "still here" in capfd.readouterr().err
+    err = capfd.readouterr().err
+    assert "still here" in err and "sandbox initialization" not in err   # its line silenced, fd 2 back
+
+
+def test_wallcheck_m10_refuses_where_there_is_no_sandbox_init(monkeypatch):
+    def gone(path):
+        raise OSError("no libSystem")
+    monkeypatch.setattr(mw.ctypes, "CDLL", gone)
+    assert mw.nested_sandbox_applies() is False
 
 
 def test_box_processes_keep_the_share_group(monkeypatch):
@@ -469,6 +497,68 @@ def test_tool_installer_profile_on_macos():
         assert f'(subpath "{d}")' in p
     with pytest.raises(kc.Refuse):
         kt.mac_profile('/private/var/lib/kaptyorka-tool-stage-x") (allow file-write* (subpath "/')
+
+
+def test_tool_installer_profile_on_macos_lets_it_write_its_users_temp_folder():
+    t = "/private/var/folders/ab/v_lzfglx3h51qbpvw3x9q16r0000cl/T"
+    p = kt.mac_profile("/private/var/lib/kaptyorka-tool-stage-kimi", t)
+    assert balanced(p) and f'(subpath "/private/var/lib/kaptyorka-tool-stage-kimi") (subpath "{t}") ' in p
+    assert "/private/var/folders" not in kt.mac_profile("/private/var/lib/kaptyorka-tool-stage-kimi")
+    for bad in ("/Users/alice/T", "/private/var/folders/ab/cd", "/private/var/folders/ab/c/T/..",
+                '/private/var/folders/ab/c") (allow file-write* (subpath "/") (x "/T'):
+        with pytest.raises(kc.Refuse):
+            kt.mac_profile("/private/var/lib/kaptyorka-tool-stage-kimi", bad)
+
+
+def test_the_installer_users_temp_folder_is_its_own_and_emptied(tmp_path, monkeypatch):
+    # macOS mktemp names its folder from confstr(_CS_DARWIN_USER_TEMP_DIR), not TMPDIR (mac-box run 11:
+    # Kimi's installer got EPERM in /var/folders/../T), so the profile must allow that one folder
+    import types
+    temp = tmp_path / "T"
+    temp.mkdir()
+    (temp / "old").write_text("x")
+    (temp / "d").mkdir()
+    (temp / "d" / "f").write_text("x")
+    keep = tmp_path / "keep"
+    keep.write_text("k")
+    os.symlink(keep, temp / "link")
+    said = {"out": "/Users/alice/T\n"}
+    seen = []
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: seen.append((cmd, kw))
+                        or subprocess.CompletedProcess(cmd, 0, said["out"], ""))
+    pw = types.SimpleNamespace(pw_uid=os.getuid(), pw_gid=os.getgid())
+    assert kt.mac_user_temp(pw) == ""                       # not a temp folder of /var/folders
+    cmd, kw = seen[0]
+    assert cmd == ["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"]
+    assert (kw["user"], kw["group"], kw["extra_groups"]) == (os.getuid(), os.getgid(), [])
+    real = os.path.realpath(temp)
+    monkeypatch.setattr(kt, "MAC_TEMP_RX", re.compile(re.escape(real)))
+    said["out"] = str(temp) + "/\n"
+    other = types.SimpleNamespace(pw_uid=os.getuid() + 1, pw_gid=os.getgid())
+    assert kt.mac_user_temp(other) == "" and len(os.listdir(temp)) == 3   # not its own: left alone
+    assert kt.mac_user_temp(pw) == real
+    assert os.listdir(temp) == [] and keep.read_text() == "k"          # emptied; a link's target kept
+
+
+def test_the_mac_tool_install_gives_its_installer_the_temp_folder_and_empties_it_after(monkeypatch):
+    import pwd
+    import types
+    t = "/private/var/folders/ab/cdef/T"
+    monkeypatch.setattr(pwd, "getpwnam", lambda n: types.SimpleNamespace(pw_uid=499, pw_gid=499)
+                        if n == "_kaptools" else (_ for _ in ()).throw(KeyError(n)))
+    monkeypatch.setattr(kt, "unreachable", lambda specs: "")
+    monkeypatch.setattr(kt.kr, "mkdir", lambda *a, **k: None)
+    monkeypatch.setattr(kt, "mac_user_temp", lambda pw: t)
+    emptied, ran = [], []
+    monkeypatch.setattr(kt, "empty_dir", emptied.append)
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: ran.append((cmd, kw))
+                        or subprocess.CompletedProcess(cmd, 1, "", "mktemp: mkdtemp failed\n"))
+    with pytest.raises(kc.Refuse, match="its installer failed"):
+        kt.install_one_mac("kimi", "", say=lambda *a: None)
+    [(cmd, kw)] = ran
+    assert cmd[:2] == ["/usr/bin/sandbox-exec", "-p"] and f'(subpath "{t}")' in cmd[2]
+    assert kw["env"]["TMPDIR"] == "/private/var/lib/kaptyorka-tool-stage-kimi/tmp" and kw["user"] == 499
+    assert emptied == [t]
 
 
 def test_mac_workflow_runs_only_on_its_branch_or_by_hand_with_read_rights():

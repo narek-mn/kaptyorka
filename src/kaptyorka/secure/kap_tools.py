@@ -569,18 +569,62 @@ MAC_STAGE = "/private/var/lib/kaptyorka-tool-stage-"
 MAC_USER = "_kaptools"
 
 
-def mac_profile(stage: str) -> str:
-    """The vendor installer's Seatbelt profile on macOS: it writes only its own folder and reads
-    nobody's files. Its network is pf's: only port 443 for its user (kap_mac.pf_rules); Seatbelt
-    cannot name hosts."""
+MAC_TEMP_RX = re.compile(r"/private/var/folders/[A-Za-z0-9_+-]{1,8}/[A-Za-z0-9_+-]{1,64}/T")
+
+
+def mac_profile(stage: str, temp: str = "") -> str:
+    """The vendor installer's Seatbelt profile on macOS: it writes only its own folder (and temp,
+    its user's own temporary folder, see mac_user_temp) and reads nobody's files. Its network is
+    pf's: only port 443 for its user (kap_mac.pf_rules); Seatbelt cannot name hosts."""
     if not re.fullmatch(r"/private/var/lib/kaptyorka-tool-stage-[a-z-]{1,20}", stage):
         raise Refuse("bad stage folder")
+    if temp and not MAC_TEMP_RX.fullmatch(temp):
+        raise Refuse("bad temporary folder")
     deny = ("/Users", "/private/etc/kaptyorka", "/private/var/lib/kap-team", "/private/var/run/kaptyorka",
             "/private/var/run/kapbox", "/opt/kap-tools", "/opt/kaptyorka", "/Library/Keychains")
     return ('(version 1)(allow default)(deny file-write*)'
-            f'(allow file-write* (subpath "{stage}") (literal "/dev/null") (literal "/dev/tty") '
+            f'(allow file-write* (subpath "{stage}") '
+            + (f'(subpath "{temp}") ' if temp else "")
+            + '(literal "/dev/null") (literal "/dev/tty") '
             '(literal "/dev/dtracehelper"))'
             '(deny file-read* ' + " ".join(f'(subpath "{d}")' for d in deny) + ')')
+
+
+def mac_user_temp(pw) -> str:
+    """The installer user's own temporary folder (/private/var/folders/../T), emptied. macOS mktemp
+    takes it over TMPDIR whenever it makes the name itself (`mktemp -d`, `mktemp -d -t x`:
+    confstr(_CS_DARWIN_USER_TEMP_DIR) first, Apple's shell_cmds mktemp.c), and Kimi's installer
+    does that, so the installer's profile lets it write there too. "" when there is none."""
+    import subprocess
+    try:
+        r = subprocess.run(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], user=pw.pw_uid, group=pw.pw_gid,
+                           extra_groups=[], env={"PATH": "/usr/bin:/bin"}, cwd="/", stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    temp = os.path.realpath(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip() else ""
+    if not MAC_TEMP_RX.fullmatch(temp):
+        return ""
+    try:
+        st = os.lstat(temp)
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != pw.pw_uid:
+            return ""
+        empty_dir(temp)
+    except OSError:
+        return ""
+    return temp
+
+
+def empty_dir(path: str) -> None:
+    """Everything in path removed, path itself kept (a vendor installer's leftovers)."""
+    for e in os.scandir(path):
+        if e.is_dir(follow_symlinks=False):
+            shutil.rmtree(e.path, ignore_errors=True)
+        else:
+            try:
+                os.unlink(e.path)
+            except OSError:
+                pass
 
 
 def verify_in_box_mac(person: str, prog: str, want: str) -> str:
@@ -626,12 +670,13 @@ def install_one_mac(tool: str, ver: str, say=kr.say, auto: bool = False):
     shutil.rmtree(stage, ignore_errors=True)
     kr.mkdir(stage, 0o700, pw.pw_uid, pw.pw_gid)
     kr.mkdir(stage + "/tmp", 0o700, pw.pw_uid, pw.pw_gid)
+    temp = mac_user_temp(pw)
     say(f"Installing {tool}{' ' + ver if ver else ''} into the box with its vendor's installer ({url}) ...")
     env = {"HOME": stage, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "en_US.UTF-8", "TMPDIR": stage + "/tmp",
            "KAP_TOOL": key, "KAP_URL": url, "KAP_VERSION": ask, "KAP_PROGRAM": program}
     try:
         try:
-            r = subprocess.run(["/usr/bin/sandbox-exec", "-p", mac_profile(stage), "/bin/bash", "-c", SCRIPT],
+            r = subprocess.run(["/usr/bin/sandbox-exec", "-p", mac_profile(stage, temp), "/bin/bash", "-c", SCRIPT],
                                cwd=stage, env=env, user=pw.pw_uid, group=pw.pw_gid, extra_groups=[],
                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=UNIT_LIMIT)
         except subprocess.TimeoutExpired:
@@ -665,6 +710,8 @@ def install_one_mac(tool: str, ver: str, say=kr.say, auto: bool = False):
         return got
     finally:
         shutil.rmtree(stage, ignore_errors=True)
+        if temp:
+            empty_dir(temp)
 
 
 def install(specs, say=kr.say):

@@ -176,6 +176,7 @@ def test_repair_writes_everything_again_with_the_values_it_has(etc, monkeypatch)
 
 def test_the_installer_command_line_has_rejoin_repair_and_update_tools(monkeypatch):
     got = []
+    monkeypatch.setattr(setup.sys, "platform", "linux")   # on a Mac main hands over to kap_mac_setup
     monkeypatch.setattr(setup.os, "geteuid", lambda: 0)
     monkeypatch.setattr(setup, "rejoin", lambda a: got.append(("rejoin", a["link"])) or 0)
     monkeypatch.setattr(setup, "repair", lambda a: got.append(("repair",)) or 0)
@@ -325,6 +326,7 @@ def test_a_file_that_is_not_the_installers_own_is_refused_and_no_half_copy_stays
 
 
 def test_install_one_records_the_version_and_points_bin_at_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(kt, "MAC", False)   # the Linux unit; the Mac's is in test_secure_mac.py
     top = tmp_path / "tools"
     (top / "bin").mkdir(parents=True)
     monkeypatch.setattr(kt.kc, "TOOLS_DIR", str(top))
@@ -357,6 +359,7 @@ def test_install_one_records_the_version_and_points_bin_at_it(tmp_path, monkeypa
 
 
 def test_a_failed_vendor_installer_changes_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(kt, "MAC", False)   # the Linux unit
     monkeypatch.setattr(kt.kc, "TOOLS_DIR", str(tmp_path / "tools"))
     monkeypatch.setattr(kt, "STAGE_TOP", str(tmp_path / "varlib"))
     monkeypatch.setattr(kt, "RUNDIR", str(tmp_path / "run"))

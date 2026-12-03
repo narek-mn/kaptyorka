@@ -30,6 +30,16 @@ def text(r) -> str:
     return r.content[0].text
 
 
+def seen_by_shim(home) -> str:
+    """What the shim's identity search reads here (ps of this process, the session files), for a
+    failure message: on macOS CI these failed on one worker only."""
+    import subprocess
+    ps = subprocess.run(["ps", "-o", "ppid=,comm=", "-p", str(os.getpid())], capture_output=True, text=True)
+    d = home / ".claude" / "sessions"
+    return (f"ps rc={ps.returncode} out={ps.stdout.strip()!r} err={ps.stderr.strip()!r}; "
+            f"sessions={sorted(os.listdir(d)) if d.is_dir() else None}; pid={os.getpid()}")
+
+
 def test_shim_relays_with_identity(hub, home):
     async def go():
         async with shim(home, hub.url) as c:
@@ -134,7 +144,7 @@ def test_shim_finds_claude_session_file_written_late(hub, home):
             d.mkdir(parents=True)
             (d / f"{os.getpid()}.json").write_text(json.dumps({"cwd": "/w/proj-a", "sessionId": "sid-x"}))
             r = await c.call_tool("who", {})
-            assert not r.is_error, text(r)
+            assert not r.is_error, text(r) + "; " + seen_by_shim(home)
     anyio.run(go)
     [a] = hub.store.online()
     assert (a.key, a.tool, a.project) == ("claude:sid-x", "claude-code", "proj-a")
@@ -169,7 +179,8 @@ def test_shim_follows_claude_session_id_change(hub, home):
 
     async def go():
         async with shim(home, hub.url, ident=None) as c:
-            assert not (await c.call_tool("who", {})).is_error
+            r = await c.call_tool("who", {})
+            assert not r.is_error, text(r) + "; " + seen_by_shim(home)
             f.write_text(json.dumps({"cwd": "/w/proj-a", "sessionId": "new"}))  # /clear
             assert not (await c.call_tool("who", {})).is_error
     anyio.run(go)

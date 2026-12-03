@@ -25,6 +25,7 @@ class Env:
     def __init__(self, tmp_path, monkeypatch):
         self.tmp, self.top = tmp_path, tmp_path / "tools"
         (self.top / "bin").mkdir(parents=True)
+        monkeypatch.setattr(kt, "MAC", False)   # the Linux unit: no Mac role account (_kaptools) looked up
         for k, v in (("TOOLS_DIR", str(self.top)),):
             monkeypatch.setattr(kt.kc, k, v)
         monkeypatch.setattr(kt, "RECORD", str(tmp_path / "tools.json"))
