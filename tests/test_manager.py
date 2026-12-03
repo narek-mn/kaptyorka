@@ -96,6 +96,7 @@ def test_may_launch_rules(store, ms, clock):
     ok, why = ms.may_launch(clock[0])
     assert not ok and "off" in why
     ms.set_enabled(True, "root")
+    ms.ensure_account(HOST, "root")  # the hub's next tick: off revoked the device
     with store.lock:
         store.db.execute("UPDATE devices SET bridge_seen=? WHERE name!='manager'",
                          (clock[0] - ONLINE_S - 1,))
@@ -163,6 +164,7 @@ def test_launch_reason_texts(store, ms, clock):
     ms.set_enabled(False, "root")
     assert ms.launch_reason(clock[0]) == "the manager is switched off"
     ms.set_enabled(True, "root")
+    ms.ensure_account(HOST, "root")  # the hub's next tick: off revoked the device
     ms.record_launch(clock[0])
     assert ms.launch_reason(clock[0] + 60) == ("the manager was launched less than 2 minutes"
                                                " ago; it tries again by itself")

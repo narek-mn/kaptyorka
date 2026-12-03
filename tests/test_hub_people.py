@@ -205,7 +205,8 @@ def test_who_hides_private_project(hub):
     pb, tb = person(hub.store, "ben")
     ann, ben = as_person(hub, ta), as_person(hub, tb)
     run(call(ann, ident("k:a", "shop", "pa"), "who"))
-    assert {r["person"] for r in run(call(ben, ident("k:b", "lab", "pb"), "who"))} == {"ben"}
+    assert {r["person"] for r in run(call(ben, ident("k:b", "lab", "pb"), "who"))} \
+        == {"ben", "manager"}  # the manager's row: switched off in the test hub
     hub.store.open_door_group(pa, pb, "root")  # now listed, the folder still masked
     rows = rows_by_name(run(call(ben, ident("k:b", "lab", "pb"), "who")))
     a, b = rows["pa/codex/(private)"], rows["pb/codex/lab"]

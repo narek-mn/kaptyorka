@@ -433,4 +433,4 @@ def test_page_push_review_fixes():
     html = page_html()
     # the ask field names what to type for the chosen kind
     assert 'id="ask-target" list="ask-names" placeholder="Project name"' in html
-    assert '$("ask-target").placeholder = $("ask-kind").value === "machine" ? "Machine name" : "Project name";' in html
+    assert '$("ask-target").placeholder = k === "machine" ? "Machine name" : k === "session" ? "Their session\'s name or #id" : "Project name";' in html

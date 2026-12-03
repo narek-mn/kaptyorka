@@ -1107,7 +1107,7 @@ a.p-main { color: inherit; text-decoration: none; }
           <form class="sentence ask" id="ask-access" autocomplete="off">
             <b>Ask for</b>
             <select id="ask-role" aria-label="Role"><option value="read">read</option><option value="write">write</option></select>
-            <select id="ask-kind" aria-label="What"><option value="project">access to project</option><option value="machine">use of machine</option></select>
+            <select id="ask-kind" aria-label="What"><option value="project">access to project</option><option value="machine">use of machine</option><option value="session" id="ask-door" hidden>a door to a session</option></select>
             <input id="ask-target" list="ask-names" placeholder="Project name" aria-label="Name" maxlength="80" required>
             <datalist id="ask-names"></datalist>
             <input id="ask-why" placeholder="Why (optional)" aria-label="Why" maxlength="500">
@@ -1246,7 +1246,7 @@ a.p-main { color: inherit; text-decoration: none; }
   var TEAM_SECS = ["people", "person", "projects"];
   var token = null, view = "home", sec = "profile", personName = "";
   var feed = null, seen = {}, timer = null, expanded = {}, me = null;
-  var conv = "mgr", phoneOpen = false, showNotices = false, askOpen = false;  /* the open chat; a phone shows it over the list; hub notices shown in Activity; the ask form open */
+  var conv = "mgr", phoneOpen = false, showNotices = false, askOpen = false, offMoved = false;  /* the open chat; a phone shows it over the list; hub notices shown in Activity; the ask form open */
   var fleet = { warnings: [] }, fleetAt = 0;  /* the machine warnings this viewer may see (the hub scopes them); an admin's Home shows those that block */
   var proposals = [], proposalsAt = 0;  /* rule proposals: open ones wait for the admin's Yes or No */
   var holding = null, holdClose = null;  /* an open inline confirm or edit: refreshes leave its panel alone */
@@ -1614,7 +1614,9 @@ a.p-main { color: inherit; text-decoration: none; }
     /* waiting: its account is at its usage limit; the grey line says until when */
     var ms = feed.manager === "waiting" ? "waiting" : mgr ? "up" : feed.manager || "off";
     var mst = mgrState();
-    list.push({ key: "mgr", name: "manager", cls: "mgr", online: !!mgr, state: ms === "up" ? "" : ms, mgr: mst,
+    /* switched off: a member gets no manager chat to write into; its row, greyed, comes last */
+    var mgrOff = !admin && ms === "off";
+    if (!mgrOff) list.push({ key: "mgr", name: "manager", cls: "mgr", online: !!mgr, state: ms === "up" ? "" : ms, mgr: mst,
                 sub: ms === "waiting" ? String(feed.manager_why || "").replace(/^waiting for its usage limit, resets /, "limit resets ").replace(/^waiting for its usage limit \(reset time unknown\)$/, "limit, reset unknown") : mst.tone === "warn" || mst.tone === "bad" ? mst.why : mst.note || (mgr ? mgr.where || mgr.machine : ""), act: mgr ? mgr.activity || "" : "",
                 to: "manager", tip: "the team's manager session" + (ms === "waiting" ? "\n" + feed.manager_why : "") + (mgr && mgr.status ? "\n" + mgr.status : "")
                   + (feed.manager_load ? "\nload: " + feed.manager_load : "") });
@@ -1644,6 +1646,11 @@ a.p-main { color: inherit; text-decoration: none; }
     Object.keys(people).sort().forEach(function (x) {
       list.push({ key: x, name: x.slice(1), icon: "i-person", sub: "", to: x.slice(1), tip: "On the web page" });
     });
+    if (mgrOff) {
+      if (conv === "mgr" && list.length && !offMoved) { conv = list[0].key; offMoved = true; }  /* open a chat that answers, once */
+      list.push({ key: "mgr", name: "manager", cls: "mgr", off: true, state: "off", mgr: mst, sub: "switched off: ask for a door under Ask for access",
+                  tip: "The manager is switched off. To reach another person's session, use Ask for access: the admin decides." });
+    }
     if (!list.some(function (e) { return e.key === conv; }) && conv !== "activity" && conv.charAt(0) !== "@" && !isGrp(conv)) {
       var was = nameOfId(conv, msgs);
       list.push({ key: conv, name: labelOf(conv) || shortName(was), online: false, sub: was.split("/")[0], to: conv, tip: was + "\noffline" });
@@ -2820,11 +2827,12 @@ a.p-main { color: inherit; text-decoration: none; }
                         : myAccess.machines.map(function (m) { return m.host; })).forEach(function (n) { have[n] = 1; });
     myAccess.requests.forEach(function (r) { if (r.kind === kind) have[r.target] = 1; });
     (feed ? feed.agents : []).forEach(function (a) {
-      var n = kind === "machine" ? a.machine : hidden(a) ? null : a.project;
+      var n = kind === "machine" ? a.machine : kind === "session" || hidden(a) ? null : a.project;
       if (n) names[n] = 1;
     });
     options($("ask-names"), Object.keys(names).filter(function (n) { return !have[n]; }).sort());
     $("ask-role").hidden = kind !== "project";
+    $("ask-door").hidden = !feed || feed.manager !== "off";  /* on, the manager is the way to another person */
   }
 
   function wanted(r) {
@@ -3892,14 +3900,16 @@ a.p-main { color: inherit; text-decoration: none; }
   });
   $("ask-kind").addEventListener("change", askNames);
   $("ask-kind").addEventListener("change", function () {
-    $("ask-target").placeholder = $("ask-kind").value === "machine" ? "Machine name" : "Project name";
+    var k = $("ask-kind").value;
+    $("ask-target").placeholder = k === "machine" ? "Machine name" : k === "session" ? "Their session's name or #id" : "Project name";
   });
   $("ask-access").addEventListener("submit", function (e) {
     e.preventDefault();
     var target = $("ask-target").value.trim(), kind = $("ask-kind").value;
     if (!target) return;
-    api("/api/requests", { kind: kind, target: target, why: $("ask-why").value.trim(),
-                           role: kind === "project" ? $("ask-role").value : "read" })
+    (kind === "session" ? api("/api/connects", { to: target, from: "page", why: $("ask-why").value.trim() })  /* the manager switched off: a door request */
+     : api("/api/requests", { kind: kind, target: target, why: $("ask-why").value.trim(),
+                              role: kind === "project" ? $("ask-role").value : "read" }))
       .then(function () { $("ask-err").hidden = true; $("ask-target").value = ""; $("ask-why").value = ""; loadAccess(); })
       .catch(function (x) { $("ask-err").hidden = false; $("ask-err").textContent = x.message; });
   });
@@ -3917,7 +3927,7 @@ a.p-main { color: inherit; text-decoration: none; }
   function start(m) {
     if (m.page === false) { deviceLock(m); return; }
     me = m;
-    seen = {}; feed = null; myAccess = null; account = null; joinCmd = null; conv = "mgr"; phoneOpen = false; askOpen = false;
+    seen = {}; feed = null; myAccess = null; account = null; joinCmd = null; conv = "mgr"; phoneOpen = false; askOpen = false; offMoved = false;
     readMap = store(function (s) { var r = JSON.parse(s.getItem("kaptyorka.read." + m.person) || "null"); return r && typeof r === "object" ? r : null; });
     fleet = { warnings: [] }; fleetAt = 0; warnOpen = {}; proposals = []; proposalsAt = 0; gitlab = null; gitlabAt = 0; boxErr = {};
     $("viewer-label").textContent = m.person;

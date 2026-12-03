@@ -10,7 +10,7 @@ ConnectStore shares the Store's database, lock and clock."""
 from typing import Callable, List, Optional, Tuple
 
 from kaptyorka import paths
-from kaptyorka.store import (RECENT_S, UNREACHABLE, KaptyorkaError, Principal, Store, clean,
+from kaptyorka.store import (RECENT_S, KaptyorkaError, Principal, Store, clean,
                              session_id)
 
 SCHEMA = """
@@ -99,6 +99,14 @@ class ConnectStore:
     def _row(self, key):
         return self.db.execute("SELECT * FROM agents WHERE key=?", (key,)).fetchone()
 
+    def _side(self, key, person_id):
+        """Lock held. A door end: a session's row, or a person's page (`web:<name>`, the
+        manager switched off) as a row of its own, in no project."""
+        if not key.startswith("web:"):
+            return self._row(key)
+        return {"key": key, "person_id": person_id, "name": f"{key[4:]}'s page", "project": "",
+                "machine": ""}
+
     def _where(self, r) -> str:
         """A session for the admin: its name, its person, machine and project."""
         project = r["project"] if r["project"] != paths.COORDINATOR else "no project"
@@ -155,7 +163,7 @@ class ConnectStore:
         with self.lock:
             now = s.clock()
             s._expire_doors(now)
-            a, b = self._row(a_key), self._row(b_key)
+            a, b = self._side(a_key, filer.person_id), self._row(b_key)
             if a is None or b is None or a_key == b_key:
                 raise KaptyorkaError("no such session")
             ap, bp = a["person_id"], b["person_id"]
@@ -167,7 +175,7 @@ class ConnectStore:
                 raise KaptyorkaError("one of them is no longer on the team")
             hidden = (s._is_team(bp) and s._hidden(bp, ap)) or (s._is_team(ap) and s._hidden(ap, bp))
             if hidden and filer.role not in ("admin", "manager"):
-                raise KaptyorkaError(UNREACHABLE.format(to=b["name"]))  # hidden stays hidden
+                raise KaptyorkaError(s._unreachable(b["name"]))  # hidden stays hidden
             if s._may_message(a, b) and s._may_message(b, a):
                 raise KaptyorkaError(f"{a['name']} and {b['name']} can already message each"
                                      " other")
@@ -200,7 +208,7 @@ class ConnectStore:
                 if n >= MAX_FILED:
                     raise KaptyorkaError(f"at most {MAX_FILED} door requests an hour")
                 who = asker["name"] if asker is not None else (
-                    "" if filer.role == "manager" else self._row(filer_key)["name"])
+                    "" if filer.role == "manager" else self._side(filer_key, filer.person_id)["name"])
                 cid = self.db.execute(
                     "INSERT INTO connects (person_id, from_key, to_key, to_person, why, created,"
                     " asked_by, filed_by) VALUES (?,?,?,?,?,?,?,?)",
@@ -230,7 +238,9 @@ class ConnectStore:
         """Lock held. One line for the admin: both sides, why, who asked, how to answer."""
         c = self.db.execute("SELECT * FROM connects WHERE id=?", (cid,)).fetchone()
         a, b = self._row(c["from_key"]), self._row(c["to_key"])
-        sides = " and ".join(self._where(r) if r else "a gone session" for r in (a, b))
+        first = f"{self.store._person_name(c['person_id'])}'s page" \
+            if c["from_key"].startswith("web:") else self._where(a) if a else "a gone session"
+        sides = first + " and " + (self._where(b) if b else "a gone session")
         asked = f" Asked by {c['asked_by']}." if c["asked_by"] else ""
         return (f"Door request #{cid}: {sides}: {c['why']}.{asked} Answer with"
                 f" door_decide({cid}, \"sessions\" | \"people\" | \"deny\"): the two sessions,"

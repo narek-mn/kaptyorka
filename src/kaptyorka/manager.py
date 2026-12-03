@@ -495,8 +495,18 @@ class ManagerStore:
         return self._get("manager_enabled") != "0"
 
     def set_enabled(self, on: bool, by: str) -> None:
+        """Off also revokes the manager's device: a token left in its config would let a hand-run
+        session in. Back on, the hub's next tick issues a new one (ensure_account)."""
         self._set("manager_enabled", "1" if on else "0")
         self.store.log_add(by, PERSON, "on" if on else "off")
+        if not on:
+            self.revoke_device(by)
+
+    def revoke_device(self, by: str) -> None:
+        pid = self.person_id()
+        for d in self.store.devices(pid) if pid is not None else []:
+            if d["name"] == DEVICE and d["revoked_at"] is None:
+                self.store.device_revoke(d["id"], by)
 
     def blocked(self) -> Optional[str]:
         """Why the hub stops launching the manager until `kaptyorka start --manager`."""

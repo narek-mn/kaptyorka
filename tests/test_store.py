@@ -3,7 +3,7 @@ import functools
 import pytest
 from helpers import fenced, person
 
-from kaptyorka.store import KaptyorkaError, Store
+from kaptyorka.store import OFF_LINE, KaptyorkaError, Store, session_id
 
 
 def one_person(s):
@@ -336,14 +336,20 @@ def test_offline_label_match(store, clock):
 
 
 def test_offline_manager_label_not_matched_while_switched_off(store, clock):
+    """Switched off, the manager by any name it had is refused at once, never queued."""
     mgr, _ = person(store, "manager", "manager")
     beat(store, "m", "manager", "Manager")
     with store.lock:
         store.db.execute("UPDATE agents SET person_id=? WHERE key='m'", (mgr,))
         store.db.execute("INSERT INTO settings (key, value) VALUES ('manager_enabled', '0')")
     clock.t += 31
-    with pytest.raises(KaptyorkaError, match="no session named manager"):
-        store.send_from_web("alice", "manager", "hi")
+    full = store.agent("m").name
+    for to in ("manager", "Manager", full, session_id("m")):
+        with pytest.raises(KaptyorkaError) as e:
+            store.send_from_web("alice", to, "hi")
+        assert str(e.value) == OFF_LINE
+    with store.lock:
+        assert store.db.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0
 
 
 def test_title_is_kept_cleaned_and_capped(store):

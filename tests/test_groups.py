@@ -4,7 +4,7 @@ import pytest
 from helpers import call, call_error, old_knock, person, run
 
 from kaptyorka import http
-from kaptyorka.store import ADMIN_OPENS, ASK_MANAGER, KaptyorkaError, Store, session_id
+from kaptyorka.store import ADMIN_OPENS, ASK_MANAGER, OFF_LINE, KaptyorkaError, Store, session_id
 
 
 class Clock:
@@ -220,7 +220,7 @@ def test_tools_knock_answer_door_close(hub):
     run(call(ben, B, "who"))
     run(call(hub, X, "who"))  # the admin's session
     assert "that you can reach" in call_error(ann, A, "send", to="box-2/codex/p", text="hi")
-    assert call_error(ann, A, "knock", to="ben", about="review?").endswith(ASK_MANAGER)
+    assert call_error(ann, A, "knock", to="ben", about="review?").endswith(OFF_LINE)  # test hub: off
     kid = old_knock(hub.store, "a1", pb, "review?")
     assert call_error(ben, B, "answer", knock_id=kid, answer="yes").endswith(ADMIN_OPENS)
     assert "yes" in call_error(hub, X, "answer", knock_id=kid, answer="maybe")
@@ -240,13 +240,14 @@ def test_admin_session_door_in_tools(hub):
     B, X = ident("b1", "box-2"), ident("x1", "srv")
     run(call(ben, B, "who"))
     run(call(hub, X, "who"))
-    assert [r["name"] for r in run(call(ben, B, "who"))] == ["box-2/codex/p"]
+    assert [r["name"] for r in run(call(ben, B, "who"))] == ["box-2/codex/p", "manager"]
     assert run(call(hub, X, "send", to="box-2/codex/p", text="check")) == "sent to 1 session"
-    assert [r["name"] for r in run(call(ben, B, "who"))] == ["box-2/codex/p", "srv/codex/(private)"]
+    assert [r["name"] for r in run(call(ben, B, "who"))] == ["box-2/codex/p", "srv/codex/(private)",
+                                                             "manager"]
     [msg] = run(call(ben, B, "inbox"))
     assert run(call(ben, B, "send", to=msg["from"], text="ok")) == "sent to 1 session"
     run(call(ben, B, "door_close", to="srv/codex/p"))
-    assert [r["name"] for r in run(call(ben, B, "who"))] == ["box-2/codex/p"]
+    assert [r["name"] for r in run(call(ben, B, "who"))] == ["box-2/codex/p", "manager"]
     assert "that you can reach" in call_error(ben, B, "send", to="srv/codex/p", text="hi")
 
 

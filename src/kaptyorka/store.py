@@ -44,6 +44,13 @@ PRIVATE = "(private)"
 UNREACHABLE = ("no session named {to} that you can reach; to reach someone else,"
                " message the manager")
 ASK_MANAGER = "ask the manager: send it a message saying who you need and why"
+# the manager switched off (settings row manager_enabled = '0'): the one line every refusal,
+# the brief and who() give instead of "message the manager"
+OFF_ROUTE = ("to reach another person's session, ask with door_request(a=\"\", b=<their"
+             " session>, why) (on the page: Ask for access) and the admin decides; anything"
+             " else, ask your person")
+OFF_LINE = "the manager is switched off: " + OFF_ROUTE
+UNREACHABLE_OFF = "no session named {to} that you can reach; " + OFF_LINE
 ADMIN_OPENS = "only the admin opens doors"
 PERSONAL = "personal"  # devices.mode and invites.kind of a personal laptop (hub_box.py)
 PERSONAL_FIXED = ("a personal laptop's device stays personal: it is never shared, moved or a team"
@@ -1830,7 +1837,7 @@ class Store:
             if to == "all":
                 targets = [t for t in targets if self._may_message(sender, t)]
             elif not all(self._may_message(sender, self._as_target(t)) for t in targets):
-                raise KaptyorkaError(UNREACHABLE.format(to=to))
+                raise KaptyorkaError(self._unreachable(to))
             self.hold_if_tricky(sender_key, sender["name"], to, targets, text, file_id, now)
             opened, sp = [], sender["person_id"]
             if to != "all" and sp is not None and self._is_admin(sp):  # so the session can reply
@@ -1997,7 +2004,7 @@ class Store:
                 if to == "all":
                     targets = [t for t in targets if self._may_message(me, self._as_target(t))]
                 elif not all(self._may_message(me, self._as_target(t)) for t in targets):
-                    raise KaptyorkaError(UNREACHABLE.format(to=to))
+                    raise KaptyorkaError(self._unreachable(to))
             # before the reply door below: a held message opens no door
             self.hold_if_tricky(key, name, to, targets, text, file_id, now)
             if person_id is not None and to != "all":  # so the session can reply to the page
@@ -2151,9 +2158,48 @@ class Store:
         """True when person `viewer` sees only the sessions `_listed` allows. Lock held."""
         return viewer is not None and self._role_of(viewer) not in ("admin", "manager")
 
+    def _manager_off(self, now) -> bool:
+        """Lock held. The manager is switched off (settings row manager_enabled = '0') and no
+        session of it is online: one still reporting is reachable whatever the switch says."""
+        if self.db.execute("SELECT 1 FROM settings WHERE key='manager_enabled' AND value='0'"
+                           ).fetchone() is None:
+            return False
+        return self.db.execute("SELECT 1 FROM agents a JOIN people p ON p.id=a.person_id WHERE"
+                               " p.role='manager' AND a.last_seen>?",
+                               (now - ONLINE_S,)).fetchone() is None
+
+    def manager_off(self) -> bool:
+        with self.lock:
+            return self._manager_off(self.clock())
+
+    def _names_manager(self, to) -> bool:
+        """Lock held. `to` is the manager: "manager", or the name, label or #id of any session
+        the manager person ever had."""
+        to = (to or "").strip()
+        if to.lower() == "manager":
+            return True
+        return any(to in (r["name"], session_id(r["key"])) or (r["label"] and r["label"].lower()
+                                                                 == to.lower())
+                   for r in self.db.execute("SELECT a.key, a.name, a.label FROM agents a JOIN"
+                                            " people p ON p.id=a.person_id WHERE p.role='manager'"))
+
+    def manager_named_off(self, to) -> bool:
+        """`to` names the manager while it is switched off."""
+        with self.lock:
+            return self._manager_off(self.clock()) and self._names_manager(to)
+
+    def _unreachable(self, to) -> str:
+        """Lock held. The refusal for a member's send to a session it may not reach."""
+        return (UNREACHABLE_OFF if self._manager_off(self.clock()) else UNREACHABLE).format(to=to)
+
+    def unreachable(self, to) -> str:
+        with self.lock:
+            return self._unreachable(to)
+
     def _targets(self, sender_key, to, now, viewer=None):
         """`viewer` is the sender's person: names in errors are masked for them, and a member
-        matches only the sessions listed for them (`_listed`), so no error names anyone else."""
+        matches only the sessions listed for them (`_listed`), so no error names anyone else.
+        The manager switched off is refused at once with OFF_LINE, by any name it had."""
         limited = self._limited(viewer)
         online = [r for r in self._online_rows(now) if not limited or self._listed(viewer, r)]
         if to == "all":
@@ -2163,6 +2209,8 @@ class Store:
             online += [r for r in self._online_rows(now) if r["key"] not in seen
                        and self._answers(sender_key, viewer, r)]
         match = self._named(online, to, viewer)
+        if not match and self._manager_off(now) and self._names_manager(to):
+            raise KaptyorkaError(OFF_LINE)  # never held or queued for a manager that is off
         if not match:  # a session seen in the last RECENT_S: held, it gets it when it reports
             seen = {r["key"] for r in online}
             off = self.db.execute("SELECT 1 FROM settings WHERE key='manager_enabled'"
@@ -2199,7 +2247,7 @@ class Store:
         if match:
             return match
         if limited:
-            raise KaptyorkaError(UNREACHABLE.format(to=to))
+            raise KaptyorkaError(self._unreachable(to))
         names = self._titles(online, viewer) or "none"
         extra = f"; people: {', '.join(people)}" if people else ""
         raise KaptyorkaError(f"no session named {to}; online: {names}{extra}")
@@ -2639,7 +2687,7 @@ class Store:
             if sender["person_id"] is None:
                 raise KaptyorkaError("this session has no person yet; run kaptyorka join")
             if not self._is_admin(sender["person_id"]):
-                raise KaptyorkaError(ASK_MANAGER)
+                raise KaptyorkaError(OFF_LINE if self._manager_off(now) else ASK_MANAGER)
             self._rate_check(from_key, now)
             # a person's name before a label, so a label cannot capture someone else's knock
             target = next((r for r in self._online_rows(now) if r["name"] == to), None)
@@ -2757,7 +2805,7 @@ class Store:
                     and not self._listed(by["person_id"], other):
                 other = None
             if other is None and self._limited(by["person_id"]):
-                raise KaptyorkaError(UNREACHABLE.format(to=to))
+                raise KaptyorkaError(self._unreachable(to))
             cur = None
             if other is not None:
                 cur = self.db.execute(

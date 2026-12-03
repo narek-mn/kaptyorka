@@ -1274,8 +1274,10 @@ def status_line(sid: str) -> str:
 
 # ---------- finishing, and the hub for team sessions ----------
 
-def post_hub(st: dict, body: dict, timeout: float = 3) -> bool:
-    """POST /api/overnight for a team session; personal sessions never call it."""
+def post_hub(st: dict, body: dict, timeout: float = 3) -> "bool | dict":
+    """POST /api/overnight for a team session; personal sessions never call it. False when
+    it failed; the hub's answer when it has one (a clash: {"manager": false} while the
+    manager is switched off), else True."""
     if not st.get("team"):
         return False
     from kaptyorka import http
@@ -1287,11 +1289,11 @@ def post_hub(st: dict, body: dict, timeout: float = 3) -> bool:
     ident = Identity(st.get("key", ""), cfg.get("machine", ""), "claude-code",
                      st.get("project", ""), st.get("cwd", ""))
     try:
-        status, _ = http.request("POST", f"{cfg['hub']}/api/overnight", cfg["token"], body,
-                                 headers=ident.headers(), timeout=timeout)
+        status, said = http.request("POST", f"{cfg['hub']}/api/overnight", cfg["token"], body,
+                                    headers=ident.headers(), timeout=timeout)
     except Exception:
         return False
-    return status == 200
+    return (said or True) if status == 200 and isinstance(said, dict) else status == 200
 
 
 def finish(sid: str, why: str, now: Optional[float] = None, post: Callable = post_hub) -> str:
@@ -1322,7 +1324,10 @@ def clash(sid: str, scope: str, rule: str, cls: str, now: Optional[float] = None
                        f" forbids it: skipped", now)
     sent = post(st, {"kind": "clash", "scope": scope, "rule": title, "class": cls}) \
         if st.get("team") else False
-    return "kaptyorka: clash noted" + (" and sent to the manager" if sent else "")
+    if not sent:
+        return "kaptyorka: clash noted"
+    off = isinstance(sent, dict) and sent.get("manager") is False  # the hub tells your page
+    return "kaptyorka: clash noted and sent to " + ("your page" if off else "the manager")
 
 
 # ---------- the hub side (fixed texts only) ----------
@@ -1350,5 +1355,18 @@ def clash_notice(person: str, detail: str) -> str:
     what = LABEL.get(cls, "a step")
     return (f"overnight rule clash: {person}'s overnight session in {project} skipped {what},"
             f" because the {scope} rule \"{title}\" forbids it. Tell {person} once, in one line"
-            f" with `send` to their session or page: \"Your overnight task allowed {what}, but the"
-            f" {scope} rule '{title}' forbids it, so the session skipped it.\"")
+            f" with `send` to their session or page: \"{_clash_said(scope, title, what)}\"")
+
+
+def clash_line(detail: str) -> str:
+    """What the person's page gets from the hub while the manager is switched off; "" for a
+    line not made by clash_detail."""
+    m = CLASH_RE.fullmatch(detail or "")
+    if not m:
+        return ""
+    scope, title, cls, project = m.groups()
+    return f"Overnight in {project}: {_clash_said(scope, title, LABEL.get(cls, 'a step'))}"
+
+
+def _clash_said(scope: str, title: str, what: str) -> str:
+    return f"Your overnight task allowed {what}, but the {scope} rule '{title}' forbids it, so the session skipped it."

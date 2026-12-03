@@ -39,7 +39,7 @@ from kaptyorka.hub_feed import knocks as hub_knocks
 from kaptyorka.manager import ManagerStore
 from kaptyorka.memory import MemoryStore, check_state
 from kaptyorka.secrets_check import check_secrets, labelled_values
-from kaptyorka.store import (MAX_FILE, MAX_IDENT, ONLINE_S, PERSONAL, RECENT_S, UNREACHABLE, Agent,
+from kaptyorka.store import (MAX_FILE, MAX_IDENT, OFF_LINE, OFF_ROUTE, ONLINE_S, PERSONAL, RECENT_S, Agent,
                               KaptyorkaError, MessageHeld, Principal, Store, attach_line, clean, machine_name,
                               session_id)
 from kaptyorka.workers import HUB_KEY, LIVE, MAX_FACT, STARTUP_S, WorkerStore, _git as clean_git, clean_facts, safe_name
@@ -197,7 +197,8 @@ INSTRUCTIONS = (
     "kaptyorka connects you with the other coding agents on this team. "
     "who() lists the sessions you may reach; send(to, text) messages one by name or 'all'. "
     "You may message your own person's sessions and the manager. To reach another person's "
-    "session, message the manager with whom and why; only the admin opens a door. door_close(to) "
+    "session, message the manager with whom and why; when who() shows the manager switched off, "
+    "ask with door_request instead. Only the admin opens a door. door_close(to) "
     "ends a door; "
     "inbox() reads your messages; status(text) says what you are working on; "
     "notes_list/notes_read/notes_write share a team board, one text per topic; "
@@ -355,7 +356,8 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
         """Online sessions you may reach: your own, the manager's, and those behind a door
         the admin opened. Name, id, label, person, machine, tool, project, status, activity,
         last seen. A project you may not see shows as (private), in the name too; send to its
-        id then. To reach anyone else, message the manager."""
+        id then. To reach anyone else, message the manager, or use door_request when a row
+        shows the manager switched off."""
         agent, principal = caller(ctx)
         now = store.clock()
         names = admin_ops.names(store)
@@ -373,6 +375,9 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
             if a.key == boss:
                 row["boss"] = True
             rows.append(row)
+        if store.manager_off():  # so no session writes to it or waits for it
+            rows.append({"name": "manager", "person": "manager", "online": False, "you": False,
+                         "status": "switched off: " + OFF_ROUTE})
         return rows
 
     def wake_bridges():
@@ -419,8 +424,12 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
         manager.write_launch_files(folder, str(Path(sys.argv[0]).resolve()))
 
     def manager_pushes(now: float) -> None:
-        """Tell the online manager session what needs the admin; each item once."""
-        key = mm.session_key(now) if mm.enabled() else None
+        """Tell the online manager session what needs the admin; each item once. Switched
+        off, the hub says what it would have passed on (off_pushes)."""
+        if not mm.enabled():
+            off_pushes(now)
+            return
+        key = mm.session_key(now)
         if key is None:
             return
         names = admin_ops.admins(store)  # several admins: the manager tells each one
@@ -464,6 +473,27 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
              "weekly review: read log(500) for repeated conflicts and corrections; file"
              " propose_rule for what repeats; never edit rules")
         knowledge_pushes(key, now)
+
+    def off_pushes(now: float) -> None:
+        """The manager switched off: a proposal or access request waiting a day reminds the
+        admins, and an overnight rule clash reaches its person's page, under the manager's own
+        push keys, so nothing repeats when it is back. The rest is on the Machines page, or
+        the manager's own upkeep (the weekly review, the digests): skipped."""
+        old = now - manager.REMIND_AFTER_S
+        for p in rs.proposals("open"):
+            if p["time"] < old and mm.push_once(f"remind:proposal:{p['id']}", now, 86400):
+                to_admins(f"Proposal from {p['person']} has waited a day: {p['text'][:80]}."
+                          " Decide it on the page's Rules tab.")
+        for r in store.requests(pending_only=True):
+            if r["created"] < old and mm.push_once(f"remind:request:{r['id']}", now, 86400):
+                what = f"{r['kind']} {r['target']}: {r['why']}"
+                to_admins(f"Access request from {r['person']} has waited a day: {what[:80]}."
+                          " Answer it on the page.")
+        for row in store.log(200):
+            if row["kind"] == overnight_mod.CLASH_KIND and row["time"] > now - 2 * 86400:
+                text = overnight_mod.clash_line(row["detail"])
+                if text and mm.push_once(f"clash:{row['id']}", now):
+                    tell(f"web:{row['person']}", text)
 
     def knowledge_pushes(key: str, now: float) -> None:
         """The daily knowledge digest after the quiet hour, and between digests one light
@@ -559,8 +589,12 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
                               f"{s['person']} on {s['host']}: {'; '.join(lines)}"[:500])
 
     def close_if_off() -> None:
-        """A hub started with the manager switched off closes a manager still running."""
-        if mm.enabled() or ws.close_manager() is None:
+        """A hub started with the manager switched off closes a manager still running, and
+        revokes its device (switched off by an older hub, it may still hold one)."""
+        if mm.enabled():
+            return
+        mm.revoke_device("hub")
+        if ws.close_manager() is None:
             return
         store.log_add("hub", "manager", "closed: switched off")
         wake_bridges()
@@ -689,7 +723,8 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
 
     def machine_news(events: List[str], now: float) -> None:
         """Confirmed machine events: one dated line each in the team note `machines`, and one
-        message each to the manager (none while it is switched off)."""
+        message each to the manager; while it is switched off, one line each to the sessions
+        it would warn and to the admins instead."""
         if not events:
             return
         mev.write_note(events, now)
@@ -699,11 +734,24 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
             if key is not None:
                 warn = sessions_to_warn(machine_events.event_hosts(text), now)
                 tell(key, machine_events.manager_text(text, warn))
+            elif not mm.enabled():
+                line = f"Machine event: {text}."
+                admins = set(admin_keys())
+                for k in warn_keys(machine_events.event_hosts(text), now) - admins:
+                    tell(k, line)
+                for k in admins:
+                    tell(k, line)
 
     def sessions_to_warn(hosts: List[str], now: float) -> List[str]:
         """The online sessions a machine event concerns: those on the machine, the bosses of
         its live workers, and those that talked with a session there in the last day (an
         offline machine's own sessions are gone, its partners are not). Never the manager."""
+        return sorted({r["name"] for r in warn_rows(hosts, now)})
+
+    def warn_keys(hosts: List[str], now: float) -> set:
+        return {r["key"] for r in warn_rows(hosts, now)}
+
+    def warn_rows(hosts: List[str], now: float) -> list:
         if not hosts:
             return []
         mid = mm.person_id()
@@ -727,7 +775,7 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
             rows = store.db.execute(
                 f"SELECT key, name, person_id FROM agents WHERE last_seen>? AND key IN"
                 f" ({','.join('?' * len(keys)) or 'NULL'})", (now - ONLINE_S, *keys)).fetchall()
-        return sorted({r["name"] for r in rows if r["person_id"] != mid or mid is None})
+        return [r for r in rows if r["person_id"] != mid or mid is None]
 
     def tick() -> None:
         """Move workers on; deliver what the bosses hear; keep the manager alive."""
@@ -818,14 +866,19 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
 
     def to_admins(text: str) -> None:
         """A line for every admin: their online sessions, else their page."""
-        now = store.clock()
+        for key in admin_keys():
+            tell(key, text)
+
+    def admin_keys() -> List[str]:
+        """Every admin's online sessions, else their page."""
+        now, out = store.clock(), []
         for name in admin_ops.admins(store):
             with store.lock:
                 keys = [r["key"] for r in store.db.execute(
                     "SELECT a.key FROM agents a JOIN people p ON p.id=a.person_id WHERE p.name=?"
                     " AND a.last_seen>? ORDER BY a.last_seen DESC", (name, now - ONLINE_S))]
-            for key in keys or [f"web:{name}"]:
-                tell(key, text)
+            out += keys or [f"web:{name}"]
+        return out
 
     beats: Dict[int, int] = {}  # heartbeats per device since this hub started (rollout_ready)
 
@@ -910,7 +963,8 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
     @_tool_errors
     async def knock(to: str, about: str, ctx: Context) -> str:
         """The admin only: ask another person's session (name or label), or the person by
-        name, to open a door. Anyone else messages the manager instead."""
+        name, to open a door. Anyone else messages the manager instead (door_request while
+        it is switched off)."""
         kid = store.knock(me(ctx).key, to, about)
         wake_bridges()
         return f"knocked (#{kid}); waiting for an answer"
@@ -948,7 +1002,7 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
             except KaptyorkaError:
                 match = []
         if len(match) != 1:
-            raise KaptyorkaError(UNREACHABLE.format(to=to) if limited else
+            raise KaptyorkaError(store.unreachable(to) if limited else
                                  f"no session named {to} seen in the last 10 minutes")
         return match[0]["key"]
 
@@ -971,6 +1025,8 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
         _, principal = caller(ctx)
         if not (principal.is_admin() or principal.role == "manager"):
             raise KaptyorkaError("reach is for the admin and the manager")
+        if store.manager_named_off(sender) or store.manager_named_off(target):
+            raise KaptyorkaError(OFF_LINE)
         def side(name: str) -> str:  # one gone longer than 10 minutes: by its exact name
             try:
                 return _door_side(name, principal, own=False)
@@ -1101,18 +1157,21 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
     @server.tool()
     @_tool_errors
     def resume_session(name: str, ctx: Context, asked_by: str = "", when: str = "now") -> str:
-        """Manager only: resume a session that ended (its id, machine and folder from the hub),
-        as a worker of the asking session (asked_by: its name or #id, default the last session
-        that wrote to you). Only a session on a team machine or on the asker's own machines.
+        """The manager or an admin: resume a session that ended (its id, machine and folder
+        from the hub), as a worker of the asking session (asked_by: its name or #id; default
+        the last session that wrote to the manager, an admin's own session for an admin). Only
+        a session on a team machine or on the asker's own machines.
         when: "now", or "reset" to wait for its usage limit to reset."""
         agent, principal = caller(ctx)
-        if principal.role != "manager":
-            raise KaptyorkaError("only the manager resumes sessions")
+        admin = principal.role != "manager" and principal.is_admin()
+        if principal.role != "manager" and not admin:
+            raise KaptyorkaError("only the manager or an admin resumes sessions")
         if when not in ("now", "reset"):
             raise KaptyorkaError('when is "now" or "reset"')
-        boss = _door_side(asked_by, principal, own=False) if asked_by else _last_asker(agent.key)
+        boss = _door_side(asked_by, principal, own=False) if asked_by \
+            else agent.key if admin else _last_asker(agent.key)
         with store.lock:  # the asker as for doors: it wrote to you in the last 10 minutes
-            wrote = boss is not None and store.db.execute(
+            wrote = admin or boss is not None and store.db.execute(
                 "SELECT 1 FROM messages WHERE sender_key=? AND to_key=? AND created>? LIMIT 1",
                 (boss, agent.key, store.clock() - RECENT_S)).fetchone() is not None
         if not wrote:
@@ -1154,7 +1213,7 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
                 continue  # it is back by itself
             if now - r["resume_at"] > RESUME_LATE_S:
                 text = (f"{r['name']} was not resumed: its reset was {_ago(int(now - r['resume_at']))}"
-                        " ago while the hub was down; ask the manager again if it is still needed")
+                        " ago while the hub was down; ask again if it is still needed")
             else:
                 try:
                     text = launch_resume(r["key"], r["resume_boss"])
@@ -1346,10 +1405,10 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
     def request_access(kind: str, target: str, ctx: Context, why: str = "") -> str:
         """Ask the admin for read access to a project (kind "project") or for use of a machine
         (kind "machine"), with a short reason. To reach another person's session, message the
-        manager instead."""
+        manager instead (door_request while it is switched off)."""
         agent, principal = caller(ctx)
         if kind == "session":
-            raise KaptyorkaError(ASK_MANAGER)
+            raise KaptyorkaError(OFF_LINE if store.manager_off() else ASK_MANAGER)
         rid = store.request_access(principal.person_id, kind, target, why)
         return f"requested #{rid}; the admin sees it on the page"
 
@@ -1501,6 +1560,7 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
                                                       ws.live_on(chosen["host"])))
                 return (f"busy: {chosen['host']} is in use by {heavy[0]}; the manager is"
                         f" deciding (request {rid}); you will hear back here")
+        note = f"; note: {heavy[0]} is using {chosen['host']} heavily" if heavy else ""
         w = ws.create(principal, project, task, chosen, tool, agent.key, resume or None)
         shared = share_notices(w)
         wake_bridges()
@@ -1511,7 +1571,7 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
                                                          w["host"], present))
         return (f"starting `{w['name']}` on {w['host']} ({w['os_user']})"
                 + (f" in {w['folder']}, shared with {shared}: its first message gives the sharing"
-                   " rules" if shared else ""))
+                   " rules" if shared else "") + note)
 
     @server.tool()
     @_tool_errors
@@ -2023,7 +2083,7 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
             detail = overnight_mod.clash_detail(str(body.get("scope", "")), str(body.get("rule", "")),
                                                 str(body.get("class", "")), project)
             store.log_add(person, overnight_mod.CLASH_KIND, detail)
-            return JSONResponse({"ok": True})
+            return JSONResponse({"ok": True, "manager": mm.enabled()})
         return PlainTextResponse("kind must be report or clash", status_code=400)
 
     @server.custom_route("/api/session-event", methods=["POST"])
@@ -2056,10 +2116,13 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
             team = store._is_team(row["person_id"])
         limits.from_event(store, row, error, resets, now)  # its account shares the limit
         mkey = mm.session_key(now) if mm.enabled() else None
-        if team and mkey is not None and (error or reason) and \
+        off = not mm.enabled()  # switched off: the admins hear it, and may resume it
+        if team and (mkey is not None or off) and (error or reason) and \
                 mm.push_once(f"stopped:{key}:{error or reason}", now, 3600):
-            tell(mkey, session_end.line(row["name"], error, reason, resets)
-                 + f"; resume it with resume_session(\"{row['name']}\") when someone needs it")
+            line = session_end.line(row["name"], error, reason, resets) \
+                + f"; resume it with resume_session(\"{row['name']}\") when someone needs it"
+            for to in admin_keys() if off else [mkey]:
+                tell(to, line)
         return JSONResponse({"ok": True})
 
     @server.custom_route("/api/done-check", methods=["GET"])
@@ -3035,8 +3098,26 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
     @_bad_request
     async def api_connect_create(request: Request) -> Response:
         """A member asks to connect their page or one of their sessions to a session of the
-        directory: {"to": its id, "from": "page" or one of their session names, "why"}."""
-        return PlainTextResponse(ASK_MANAGER, status_code=400)
+        directory: {"to": its id, "from": "page" or one of their session names, "why"}. They ask
+        the manager; while it is switched off, this files a door request the admin decides."""
+        if not store.manager_off():
+            return PlainTextResponse(ASK_MANAGER, status_code=400)
+        principal = request.scope["state"]["principal"]
+        body = await request.json()
+        if principal.legacy or principal.person_id is None:
+            return PlainTextResponse(OWN_TOKEN, status_code=400)
+        try:
+            side = str(body.get("from") or "page")
+            a_key = f"web:{principal.person_name}" if side == "page" else \
+                _door_side(side, principal, own=True)
+            out = cs.file(a_key, _door_side(str(body.get("to") or ""), principal, own=False),
+                          str(body.get("why") or ""), principal, a_key)
+        except KaptyorkaError as e:
+            return PlainTextResponse(str(e), status_code=400)
+        wake_bridges()
+        if out["kind"] == "filed":
+            to_admins(out["line"])
+        return JSONResponse({"kind": out["kind"], "id": out.get("id")})
 
     @server.custom_route("/api/connects/{cid:int}", methods=["POST"])
     @_bad_request
