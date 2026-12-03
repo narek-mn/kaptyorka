@@ -895,7 +895,7 @@ for s in 'codex=1.2.3;id' 'codex=$(touch /tmp/PWN-V)' $'codex=1.2.3\nExecStart=/
          'codex=1.2.3-$(id)' 'codex=../../etc' "claude=1.2.3-$(printf 'a%.0s' $(seq 40))" $'codex=1.2.3\e]0;T\a' \
          'codex=1.2.3 -p ExecStart=/bin/sh' 'evil' 'codex=1.2.3-a/b' "codex='1.2.3'"; do
   o=$(runuser -u alice -- hubchat update-tools "$s" 2>&1); r=$?
-  if [ $r = 2 ] && [[ $o == *"a tool is claude, codex, opencode or cursor-agent"* || $o == *"a version looks like 1.2.3"* ]]; then
+  if [ $r = 2 ] && [[ $o == *"a tool is claude, codex, opencode, cursor-agent or kimi"* || $o == *"a version looks like 1.2.3"* ]]; then
     n=$((n + 1)); else echo "NOT-REFUSED($r): $s -> $o"; fi
 done
 echo "refused=$n"
