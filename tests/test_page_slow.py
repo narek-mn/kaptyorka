@@ -12,7 +12,7 @@ from conftest import start_hub
 from helpers import person
 from kaptyorka.manager import ManagerStore
 from kaptyorka.rules import RulesStore
-from kaptyorka.store import Store
+from kaptyorka.store import Store, session_id
 
 pytestmark = [pytest.mark.slow,
               pytest.mark.skipif(chrome_path() is None, reason="no Chrome or Chromium installed")]
@@ -125,13 +125,14 @@ def test_member_sees_only_home(member_page):
     """A member's page: Home only (an admin view in the link falls back to it), their own
     sessions and the manager, and no admin route fetched at all."""
     store, page, url = member_page
+    ManagerStore(store).set_enabled(True, "test")  # on, between runs: not switched off
     bob = store.authenticate(url.split("#t=")[1])
     store.seen("b1", "box-1", "codex", "proj-a", principal=bob)
     page.go(url + "&view=notes")
     page.wait('document.querySelectorAll("#agents .row").length === 2')
     assert page.js('document.querySelector("#set-nav [data-sec=\\"people\\"]").hidden') and page.js('document.getElementById("settings").hidden')
     assert page.js('[...document.querySelectorAll("#agents .row .name")].map(n => n.textContent)') == ["manager", "proj-a"]
-    assert page.js('document.querySelector("#agents .mgr .chip").textContent') == "Off"
+    assert page.js('document.querySelector("#agents .mgr .chip").textContent') != "Off"
     assert page.js('document.getElementById("text").placeholder') == "Message manager"
     time.sleep(2.5)  # a poll or two
     assert page.js('document.getElementById("live").className') == "live"  # the hub answers
@@ -139,6 +140,50 @@ def test_member_sees_only_home(member_page):
     # /api/warnings is the member's own scoped list (the Machines count), not an admin route
     assert set(fetched) <= {"/api/me", "/api/feed", "/api/warnings", "/fonts/archivo-latin.woff2", "/favicon.ico"}, fetched
 
+
+def test_member_home_with_the_manager_switched_off(member_page):
+    """The admin switched the manager off: a member's Home has its greyed row last with the
+    way round it, no manager chat to write into, and Ask for access files a door request to
+    another person's session. Switched back on, the manager chat is back."""
+    store, page, url = member_page
+    bob = store.authenticate(url.split("#t=")[1])
+    store.seen("b1", "box-1", "codex", "proj-a", principal=bob)
+    store.project_register("proj-b", by="alice")
+    store.heartbeat("box-2", [{"key": "a1", "tool": "codex", "project": "proj-b"}],
+                    principal=store.authenticate(person(store, "carol")[1]),
+                    facts={"host": "box-2", "os_user": "carol"})
+    names = '[...document.querySelectorAll("#agents .row .name")].map(n => n.textContent)'
+    last = '[...document.querySelectorAll("#agents .row")].pop()'
+    page.go(url)
+    page.wait('document.querySelectorAll("#agents .row").length === 2')
+    assert page.js(names) == ["proj-a", "manager"]  # off: last, greyed
+    assert page.js(f'{last}.classList.contains("off") && {last}.classList.contains("mgr")')
+    assert page.js(f'{last}.querySelector(".subline").textContent') == \
+        "switched off: ask for a door under Ask for access"
+    assert page.js('document.getElementById("text").placeholder') == "Message proj-a"
+    page.js(f'{last}.click()')  # it opens nothing
+    assert page.js('document.getElementById("text").placeholder') == "Message proj-a"
+    # the way round it: a door request the admin decides
+    page.js('document.getElementById("ask-link").click()')
+    page.wait('!document.getElementById("my-access").hidden && !document.getElementById("ask-door").hidden')
+    page.js('const k = document.getElementById("ask-kind"); k.value = "session";'
+            ' k.dispatchEvent(new Event("change"))')
+    page.js(f'document.getElementById("ask-target").value = "{session_id("a1")}"')
+    page.js('document.getElementById("ask-why").value = "to review the parser"')
+    page.js('document.querySelector("#ask-access button[type=submit]").click()')
+    page.wait('document.getElementById("ask-target").value === ""')
+    assert page.js('document.getElementById("ask-err").hidden')
+    with store.lock:
+        rows = store.db.execute("SELECT from_key, to_key, why FROM connects").fetchall()
+    assert [tuple(r) for r in rows] == [("web:bob", "a1", "to review the parser")]
+    # back on: the manager chat again, and Ask for access no longer offers a door
+    ManagerStore(store).set_enabled(True, "test")
+    page.wait('!!document.querySelector("#agents .row.mgr") && !document.querySelector("#agents .row.mgr.off")')
+    assert page.js(names) == ["manager", "proj-a"]
+    page.wait('document.getElementById("ask-door").hidden')
+    assert page.js('document.getElementById("ask-kind").value') == "project"
+    page.js('document.querySelector("#agents .row.mgr").click()')
+    assert page.wait('document.getElementById("text").placeholder') == "Message manager"
 
 def test_manager_between_runs_on_home(tmp_path, monkeypatch):
     """A manager whose run ended, with no admin bridge to start it, reads `blocked` on Home."""
@@ -228,6 +273,7 @@ def test_member_manager_chat_between_runs(member_page):
     """The manager between runs: its name is masked for a member and its row is gone from the
     feed, yet its messages stay in the manager chat and a new reply counts as unread."""
     store, page, url = member_page
+    ManagerStore(store).set_enabled(True, "test")  # between runs, not switched off
     mtoken = ManagerStore(store).ensure_account("box-1", "alice")
     store.heartbeat("box-1", [{"key": "k:mgr", "tool": "claude-code", "project": "manager",
                                "label": "manager"}], principal=store.authenticate(mtoken),
@@ -1844,7 +1890,8 @@ def test_home_mine_everyone_and_the_machine_switch(tmp_path, w, h):
             page.go(f"{base}/#t={bob_t}")
             page.wait('document.querySelectorAll("#agents .row").length === 2')
             assert page.js('document.getElementById("h-scope").hidden')
-            assert page.js(rows) == ["bob@box-2"]
+            # the manager switched off (this hub's): its greyed row comes last
+            assert page.js(rows) == ["bob@box-2", "switched off: ask for a door under Ask for access"]
         with chrome(w, h) as page:
             page.go(f"{base}/#t={token}")
             page.wait('!document.getElementById("h-scope").hidden')

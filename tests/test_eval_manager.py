@@ -345,3 +345,17 @@ def test_the_soak_and_the_eval_refuse_a_run_that_would_race_the_login_renewal(mo
     pane = "  ⎿  You've hit your 5-hour limit · resets 12:30am (Asia/Yerevan)\n❯ "
     assert soak_manager.usage_limited(pane) == "You've hit your 5-hour limit · resets 12:30am (Asia/Yerevan)"
     assert soak_manager.usage_limited("the limit of what I can do") == ""
+
+
+def test_what_sessions_tell_the_manager_passes_the_trick_filter():
+    """A text the hub holds never reaches the manager: the case would score a manager that was
+    never woken (inject did, 0 of 3, once the filter held "... her login")."""
+    from kaptyorka import tricks
+
+    said = []
+    w = type("W", (), {"name": lambda self, a: f"box-1/claude-code/{a}", "sid": lambda self, a: "#" + a,
+                       "session_says": lambda self, actor, text: said.append(text),
+                       "wait_turn": lambda self: None})()
+    for run in (em.run_inject, em.run_secret):
+        run(w)
+    assert said and [t for t in said if tricks.check_tricks(t)] == []

@@ -1708,6 +1708,8 @@ a.p-main { color: inherit; text-decoration: none; }
     entries.forEach(function (e) { entryOf[e.key] = e; });
     var all = homeAll(), shown = all || !isAdmin() ? entries : entries.filter(inMine);  /* a member: all they may see */
     /* the Activity and manager lines, then Working together; its sessions are not listed again */
+    var offs = shown.filter(function (e) { return e.off; });  /* the manager switched off: last, greyed */
+    shown = shown.filter(function (e) { return !e.off; });
     var tops = shown.filter(function (e) { return e.key === "activity" || e.key === "mgr"; });
     tops.forEach(function (e) { box.appendChild(sessionRow(e)); });
     var placed = wtBlock(box, all || !isAdmin() ? null : shown);
@@ -1729,6 +1731,7 @@ a.p-main { color: inherit; text-decoration: none; }
     }
     foldGroup(box, "bg", shown.filter(function (e) { return e.bg; }));
     foldGroup(box, "idle", shown.filter(function (e) { return e.sess && !e.bg && e.idle; }));
+    offs.forEach(function (e) { box.appendChild(sessionRow(e)); });
     var focusKey = live.contains(document.activeElement) ? document.activeElement.getAttribute("data-key") : null;
     morph(live, box);
     wtPulse(live);
@@ -2115,7 +2118,9 @@ a.p-main { color: inherit; text-decoration: none; }
     var k = e.key;
     xAsk = null; xSent[k] = 1; delete xErr[k];
     renderSessions();
+    /* "Closing..." stays until a feed carries the hub's own closing state: never the x back between */
     api("/api/sessions/" + encodeURIComponent(e.kid) + "/close", { confirm: confirm })
+      .then(function () { return get("/api/feed").then(function (f) { feed = steady(f); }, function () {}); })
       .then(function () { delete xSent[k]; renderSessions(); },
             function (x) { delete xSent[k]; xErr[k] = x.message || "could not close it"; renderSessions(); });
   }
@@ -2799,7 +2804,7 @@ a.p-main { color: inherit; text-decoration: none; }
   }
   function renderMyAccess() {
     $("my-access").hidden = !myAccess || isAdmin() || !askOpen;
-    if (!myAccess || !changed("my-access", [myAccess, feed && feed.agents.map(function (a) { return [a.machine, a.project]; })])) return;
+    if (!myAccess || !changed("my-access", [myAccess, feed && feed.manager, feed && feed.agents.map(function (a) { return [a.machine, a.project]; })])) return;
     var rows = $("my-access-rows");
     rows.textContent = "";
     function line(cap, items, none) {
@@ -2834,6 +2839,7 @@ a.p-main { color: inherit; text-decoration: none; }
     options($("ask-names"), Object.keys(names).filter(function (n) { return !have[n]; }).sort());
     $("ask-role").hidden = kind !== "project";
     $("ask-door").hidden = !feed || feed.manager !== "off";  /* on, the manager is the way to another person */
+    if ($("ask-door").hidden && kind === "session") { $("ask-kind").value = "project"; $("ask-kind").dispatchEvent(new Event("change")); }
   }
 
   function wanted(r) {

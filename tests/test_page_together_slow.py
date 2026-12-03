@@ -106,7 +106,8 @@ def test_member_list_by_machine_and_working_together(team, tmp_path):
             page.wait('!!document.querySelector("#agents .wt-head")')
             # under the manager: Working together, one group, its title line
             order = page.js('[...document.querySelectorAll("#agents > *")].map(n => n.dataset.key || n.id || n.className)')
-            assert order[:3] == ["mgr", "wt-cap", "grp:g" + session_id("b1")[1:]], order
+            # this hub's manager is switched off: its greyed row comes last
+            assert order[:2] == ["wt-cap", "grp:g" + session_id("b1")[1:]] and order[-1] == "mgr", order
             assert page.js('document.querySelector("#agents .wt-head").textContent') == \
                 "proj-a· 3 sessions· active 2m ago"
             names = page.js('[...document.querySelector("#agents .wt-rows").querySelectorAll(".row .name")].map(n => n.textContent)')
