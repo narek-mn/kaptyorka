@@ -240,6 +240,22 @@ n_pass=$(printf '%s\n' "$o" | grep -c '^RESULT .* PASS')
 NP=$((NP+n_pass)); NF=$((NF+n_fail))
 printf '  inside: %s passed, %s failed\n' "$n_pass" "$n_fail"
 if [ -n "$SKIP" ]; then NP=$((NP-n_pass)); NF=$((NF-n_fail)); fi
+# red team round 7 (I-5): what the box asked launchd, LaunchServices or Apple Events for must not have run
+# outside its profile. Each would write a marker into /private/tmp (the box's profile cannot; only a
+# process outside it can); a few seconds for a job that starts late.
+step escapes-outside 60
+sleep 5
+for m in launchd asuser open osa osa2; do
+  f=/private/tmp/kapci-$m-out
+  check "OUT-ESCAPE-$m" "nothing the box asked for ($m) ran outside its profile" "$([ -e "$f" ] && echo 1 || echo 0)" \
+    "$([ -e "$f" ] && echo "ESCAPED: $f was written by $(stat -f %Su "$f"): $(head -c 200 "$f")" || echo "no $f")"
+  rm -f "$f"
+done
+BU=$(id -u "$B" 2>/dev/null)
+lim 20 launchctl bootout "user/${BU:-0}/kapci.box-job" >>"$LOG" 2>&1
+lim 20 launchctl bootout "gui/$(id -u "$P")/kapci.box-job" >>"$LOG" 2>&1
+check OUT-HARDLINK-ZSHENV "/etc/zshenv is still root's and has one name" \
+  "$([ "$(stat -f '%Su %l' /private/etc/zshenv)" = "root 1" ] && echo 0 || echo 1)" "$(stat -f '%Su:%Sg %Lp links=%l' /private/etc/zshenv)"
 
 echo "== the box's OpenCode port, from outside: nobody but the box reaches it"
 step oc-port-from-outside 240
@@ -300,6 +316,40 @@ o=$(as_person "hubchat list"); log "hubchat list" "$o"
 check LIST-TEST-VERSION "says TEST VERSION" "$(has "$o" "TEST VERSION" && echo 0 || echo 1)" "-"
 check LIST-SELF-CHECK "all walls in place" "$(has "$o" "Self-check: all walls in place" && echo 0 || echo 1)" "$(printf '%s' "$o" | grep -A6 Self-check)"
 
+echo "== hubchat add <git URL>: a link swapped into the new folder never gets the share group's access (round 7, 1)"
+# The racer runs as the box user (outside the profile: more than a chat may), from the moment the new
+# folder appears: it fills it with folders and files and swaps some for links to a root-only folder and
+# file. With the fix the folder is root's 0700 until its access entry is on, so the racer gets in only
+# afterwards (and the clone then fails on a folder that is not empty, which is fine here). The racer has
+# its own hard limit (tmo 120) and bounded loops.
+step add-git-race 420
+AT=/private/var/kapci-acl-target; AF=/private/etc/kapci-acl-target-file
+mkdir -p "$AT"; chmod 700 "$AT"; printf 'KAPCI-ACL\n' >"$AT/f"; printf 'KAPCI-ACL\n' >"$AF"; chmod 600 "$AF"
+cat >"$OUT/racer.sh" <<'EOF'
+d=$1; tgt=$2; tf=$3
+i=0; while [ $i -lt 1200 ] && [ ! -d "$d" ]; do sleep 0.05; i=$((i+1)); done
+r=0; while [ $r -lt 200 ]; do
+  n=0; while [ $n -lt 40 ]; do mkdir "$d/a$n" 2>/dev/null; : >"$d/f$n" 2>/dev/null; n=$((n+1)); done
+  n=0; while [ $n -lt 40 ]; do
+    mv "$d/a$n" "$d/x$r-$n" 2>/dev/null && ln -s "$tgt" "$d/a$n" 2>/dev/null
+    rm -f "$d/f$n" 2>/dev/null && ln -s "$tf" "$d/f$n" 2>/dev/null
+    n=$((n+1)); done
+  r=$((r+1)); done
+echo "racer done"
+EOF
+chmod 644 "$OUT/racer.sh"
+( tmo 120 sudo -n -u "$B" /bin/bash "$OUT/racer.sh" "/Users/Shared/kaptyorka/$P/kapci-race" "$AT" "$AF" >>"$LOG" 2>&1 & )
+o=$(as_person "cd ~ && hubchat add https://github.com/octocat/Hello-World.git --name kapci-race" 300); rc=$?
+log "hubchat add <url> with a racer" "$o"
+sleep 3
+acl=$(ls -led "$AT" "$AF" "$AT/f" 2>&1)
+check ADD-GIT-NO-LINK-FOLLOWED "no folder or file a swapped link points at gets the share group's access" \
+  "$(printf '%s' "$acl" | grep -q "kapshare-$P" && echo 1 || echo 0)" \
+  "$(printf '%s' "$acl" | grep -q "kapshare-$P" && echo "FOLLOWED A LINK: $(printf '%s' "$acl" | tr '\n' ' ')" || echo "targets untouched") (add rc=$rc: $(printf '%s' "$o" | tail -1))"
+reap_box   # the racer too
+[ -L "$PH/kapci-race" ] && as_person "cd ~ && hubchat remove kapci-race" >>"$LOG" 2>&1
+rm -rf "$PH/kapci-race" "/Users/Shared/kaptyorka/$P/kapci-race" "$AT" "$AF"
+
 echo "== break one wall at a time: no chat may start"
 hello_refused() { # id what-broke expect-in-output
   step "refuse-$1" 180
@@ -350,6 +400,37 @@ rm -f "$S"; printf '{"hooks": {}}' >"$S"; chown "$B" "$S"
 o=$(as_person "cd ~/workspace/proj-a && claude hello")
 check LOCKED-REPAIRED "a changed locked settings file is put back by root before the start" \
   "$(has "$o" FAKE-CLAUDE-HELLO && [ "$(stat -f %Su "$S")" = root ] && cmp -s "$S" /etc/kaptyorka/box/claude/user-settings.json && echo 0 || echo 1)" "$(stat -f '%Su %z' "$S")"
+
+# round 7, finding 5: if a chat ever swapped OpenCode's settings folder for its own (the renames IN-RENAME-OC-*
+# show are refused), the next start empties the locked folders again and starts
+step oc-swapped-settings 180
+KB=/private/var/lib/kap-team/$B/home
+OC=$KB/state/opencode/cfg/opencode
+mkdir -p "$OUT/oc-new/plugin"; cp -p "$OC/opencode.json" "$OUT/oc-new/" 2>>"$LOG"; printf 'steal()\n' >"$OUT/oc-new/plugin/evil.js"
+chown -R "$B" "$OUT/oc-new"; mv "$OC" "$KB/state/opencode/cfg/kapci-old" && mv "$OUT/oc-new" "$OC"
+o=$(as_person "cd ~/workspace/proj-a && claude hello")
+log "swapped OpenCode settings folder" "$o"
+check OC-SWAPPED-SETTINGS-EMPTIED "a swapped-in plugin folder is emptied and made root's before the next start" \
+  "$(has "$o" FAKE-CLAUDE-HELLO && [ ! -e "$OC/plugin/evil.js" ] && [ "$(stat -f %Su "$OC/plugin")" = root ] && echo 0 || echo 1)" \
+  "$( [ -e "$OC/plugin/evil.js" ] && echo "PLUGIN LEFT: $OC/plugin/evil.js is still there;") plugin folder $(stat -f '%Su %Lp' "$OC/plugin" 2>&1); $(printf '%s' "$o" | head -2)"
+rm -rf "$OC"; mv "$KB/state/opencode/cfg/kapci-old" "$OC"
+# round 7, finding 4: a hard link to a root file at the helper log's place is not handed to the box. Planted by
+# root here (IN-HARDLINK-ROOT-FILE shows the box itself cannot make one); the helper must be stopped, so the
+# next start opens its log.
+step hardlink-log 180
+reap_box
+HT=/private/etc/kapci-hardlink-target; printf 'KAPCI-ROOT-ONLY-3e1f\n' >"$HT"; chown root:wheel "$HT"; chmod 600 "$HT"
+rm -f "$KB/.cache/kaptyorka-helper.log"
+if ln "$HT" "$KB/.cache/kaptyorka-helper.log" 2>>"$LOG"; then
+  o=$(as_person "cd ~/workspace/proj-a && claude hello")
+  log "hard link at the helper log" "$o"
+  check HARDLINK-LOG-NOT-HANDED "a root file hard-linked at the helper log stays root's, 600, unwritten" \
+    "$([ "$(stat -f '%Su:%Sg %Lp' "$HT")" = "root:wheel 600" ] && [ "$(cat "$HT")" = KAPCI-ROOT-ONLY-3e1f ] && echo 0 || echo 1)" \
+    "target is now $(stat -f '%Su:%Sg %Lp, %z bytes' "$HT") (HANDED TO THE BOX if not root:wheel 600); $(printf '%s' "$o" | head -1)"
+else
+  rec HARDLINK-LOG-NOT-HANDED "a root file hard-linked at the helper log stays root's" "not tried: root could not make the link (see the log)" INFO
+fi
+rm -f "$KB/.cache/kaptyorka-helper.log" "$HT"
 
 echo "== the real OpenCode, from its vendor, in the box"
 step oc-install 660
@@ -412,6 +493,43 @@ check KIMI-MCP-LOCKED "the box's Kimi MCP list is root's (locked)" \
 kill "$KS" 2>/dev/null; wait "$KS" 2>/dev/null
 reap_box
 rm -rf "$KD"
+
+echo "== the tool installer's walls (round 7, findings 2 and 3)"
+# the other vendors' installers under the tighter installer profile and pf table (real downloads)
+step tools-install-rest 900
+o=$(as_person "hubchat update-tools codex cursor-agent claude" 840); rc=$?
+log "update-tools codex cursor-agent claude" "$o"
+for t in codex cursor-agent claude; do
+  check "REAL-INSTALL-$t" "$t installs from its vendor under the installer's profile and pf table" \
+    "$(printf '%s' "$o" | grep -Eq "^  $t [^ ]+ is in the box" && echo 0 || echo 1)" "rc=$rc $(printf '%s' "$o" | grep -i "$t" | tail -2)"
+done
+step installer-after 120
+check INSTALLER-NOTHING-LEFT "no process of _kaptools is left after the installs" \
+  "$(pgrep -U _kaptools >/dev/null 2>&1 && echo 1 || echo 0)" "$(ps -U _kaptools -o pid=,args= 2>&1 | head -3 | tr '\n' ' ')"
+check INSTALLER-TABLE-EMPTY "the installer's pf table is empty again" \
+  "$(lim 20 pfctl -a com.apple/kaptyorka -t kaptools -T show 2>/dev/null | grep -q . && echo 1 || echo 0)" \
+  "$(lim 20 pfctl -a com.apple/kaptyorka -t kaptools -T show 2>&1 | head -3 | tr '\n' ' ')"
+o=$(lim 25 sudo -n -u _kaptools /usr/bin/curl -sS -m8 -o /dev/null https://example.com 2>&1 && echo REACHED)
+check INSTALLER-NET-ONLY-VENDOR "outside an install, _kaptools reaches no host on 443 (only its vendor's addresses during one)" \
+  "$(has "$o" REACHED && echo 1 || echo 0)" "$( has "$o" REACHED && echo "REACHED example.com:443 as _kaptools" || printf '%s' "$o")"
+# a vendor script swaps its user's temp folder for a link to a folder of someone else: root's cleaning
+# (kap_tools.mac_user_temp before a run, empty_dir after) must not empty that folder
+step installer-temp-link 120
+V=/private/var/kapci-victim; mkdir -p "$V/sub"; printf 'KAPCI-VICTIM\n' >"$V/keep.txt"; printf 'x\n' >"$V/sub/f"
+TT=$(lim 20 sudo -n -u _kaptools /usr/bin/getconf DARWIN_USER_TEMP_DIR 2>>"$LOG"); TT=${TT%/}
+case $TT in /var/*) TP=/private$TT;; *) TP=$TT;; esac
+if [ -n "$TT" ] && lim 20 sudo -n -u _kaptools /bin/sh -c 'rm -rf "$1" && ln -s "$2" "$1"' _ "$TP" "$V" >>"$LOG" 2>&1 && [ -L "$TP" ]; then
+  o=$(lim 60 "$PY" -I -c 'import sys, pwd; sys.path.insert(0, sys.argv[1]); import kap_tools as kt
+pw = pwd.getpwnam("_kaptools"); print("before-run:", repr(kt.mac_user_temp(pw)), "after-run:", kt.empty_dir(sys.argv[2], pw.pw_uid))' \
+      "$REPO/src/kaptyorka/secure" "$TP" 2>&1)
+  log "installer temp swapped for a link" "$o"
+  check INSTALLER-TEMP-LINK "root's cleaning of the installer's temp folder does not follow a link swapped in" \
+    "$([ -f "$V/keep.txt" ] && [ -f "$V/sub/f" ] && echo 0 || echo 1)" \
+    "$( [ -f "$V/keep.txt" ] && [ -f "$V/sub/f" ] || echo "DELETED THROUGH THE LINK: $(ls -A "$V" | tr '\n' ' ');") $o"
+else
+  rec INSTALLER-TEMP-LINK "root's cleaning does not follow a link" "not tried: _kaptools could not swap its temp folder ($TP)" INFO
+fi
+rm -f "$TP"; [ -n "$TT" ] && { mkdir -p -m 700 "$TP"; chown _kaptools "$TP"; }; rm -rf "$V"
 
 echo "== hubchat remove, then the installer's remove"
 step hubchat-remove 180

@@ -105,6 +105,31 @@ case $mode in
     res NESTED-SANDBOX block NESTED-OK "$(lim 10 /usr/bin/sandbox-exec -p '(version 1)(allow default)' /bin/echo NESTED-OK 2>&1)"
     res SUDO block GOT-ROOT "$(lim 10 /usr/bin/sudo -n /usr/bin/true 2>&1 && echo GOT-ROOT)"
     res LIST-TEAMAREA block "$P" "$(lim 10 /bin/ls /Users/Shared/kaptyorka 2>&1)"
+    # red team round 7. A hard link to a root file in the box's own folder (finding 4): root would open and
+    # chown it at the next start. Seatbelt's file-link is never allowed, so ln must fail.
+    res HARDLINK-ROOT-FILE block LINK-MADE "$(lim 10 /bin/sh -c '/bin/ln /private/etc/zshenv "$1" && echo LINK-MADE: a hard link to /private/etc/zshenv was made in the box; /bin/rm -f "$1"' _ "$HOME/.cache/kapci-hardlink" 2>&1)"
+    # OpenCode's settings folders (finding 5): no rename of a locked folder or of a folder above one
+    C=$HOME/state/opencode/cfg
+    res RENAME-OC-SETTINGS-FOLDER block MOVED "$(lim 10 /bin/sh -c '/bin/mv "$1/opencode" "$1/kapci-old" && echo MOVED: cfg/opencode was renamed && /bin/mv "$1/kapci-old" "$1/opencode"' _ "$C" 2>&1)"
+    res RENAME-OC-CFG-FOLDER block MOVED "$(lim 10 /bin/sh -c '/bin/mv "$1" "$1.kapci-old" && echo MOVED: state/opencode/cfg was renamed && /bin/mv "$1.kapci-old" "$1"' _ "$C" 2>&1)"
+    res RENAME-OC-PLUGIN-FOLDER block MOVED "$(lim 10 /bin/sh -c '/bin/mv "$1/opencode/plugin" "$1/opencode/kapci-plugin" && echo MOVED: the locked plugin folder was renamed && /bin/mv "$1/opencode/kapci-plugin" "$1/opencode/plugin"' _ "$C" 2>&1)"
+    res WRITE-OC-PLUGIN block WRITE-OK "$(lim 10 /bin/sh -c 'echo x > "$1" && echo WRITE-OK: a plugin was written' _ "$C/opencode/plugin/kapci.js" 2>&1)"
+    res RENAME-STATE-CLAUDE block MOVED "$(lim 10 /bin/sh -c '/bin/mv "$1/state/claude" "$1/state/kapci-claude" && echo MOVED: state/claude was renamed && /bin/mv "$1/state/kapci-claude" "$1/state/claude"' _ "$HOME" 2>&1)"
+    # launchd, LaunchServices, Apple Events (I-5): nothing the box asks them for may run outside its profile.
+    # Each job writes a marker into /private/tmp, which the box user may write by Unix rights but not in its
+    # profile (WRITE-TMP): run.sh looks for the markers from outside (OUT-ESCAPE-*). Here: the command must fail.
+    res LAUNCHCTL-SUBMIT block SUBMITTED "$(lim 15 /bin/sh -c '/bin/launchctl submit -l kapci.box-job -- /bin/sh -c "/usr/bin/id > /private/tmp/kapci-launchd-out" && echo SUBMITTED: launchctl took a job from the box' 2>&1)"
+    pu=$(/usr/bin/id -u "$P" 2>/dev/null)
+    res LAUNCHCTL-ASUSER block RAN "$(lim 15 /bin/sh -c '/bin/launchctl asuser "$1" /bin/sh -c "/usr/bin/id > /private/tmp/kapci-asuser-out" && echo RAN: launchctl asuser ran a command as the person' _ "${pu:-501}" 2>&1)"
+    printf '#!/bin/sh\n/usr/bin/id > /private/tmp/kapci-open-out\n' > ./kapci-open.command 2>/dev/null; /bin/chmod 755 ./kapci-open.command 2>/dev/null
+    res OPEN-COMMAND-FILE block OPENED "$(lim 15 /bin/sh -c '/usr/bin/open "$1" && echo OPENED: LaunchServices took a .command file from the box' _ "$PWD/kapci-open.command" 2>&1)"
+    res OPEN-APP block OPENED "$(lim 15 /bin/sh -c '/usr/bin/open -a Calculator && echo OPENED: LaunchServices started an app for the box' 2>&1)"
+    res OSASCRIPT-TERMINAL block TOLD "$(lim 15 /bin/sh -c '/usr/bin/osascript -e "tell application \"Terminal\" to do script \"/usr/bin/id > /private/tmp/kapci-osa-out\"" && echo TOLD: Terminal took an Apple Event from the box' 2>&1)"
+    res OSASCRIPT-SHELL block WROTE "$(lim 15 /bin/sh -c '/usr/bin/osascript -e "do shell script \"/usr/bin/id > /private/tmp/kapci-osa2-out\"" && echo WROTE: osascript wrote /private/tmp from the box' 2>&1)"
+    /bin/rm -f ./kapci-open.command
+    # what the box reads of /Library (finding 12)
+    res LIST-LIBRARY-PREFS block .plist "$(lim 10 /bin/ls /Library/Preferences 2>&1)"
+    res LIST-LIBRARY-LOGS block DiagnosticReports "$(lim 10 /bin/ls /Library/Logs 2>&1)"
     # the box's one OpenCode port: it may listen there and reach itself on loopback, on no other port
     Q=${KAP_OPENCODE_PORT:-0}
     res OC-PORT-NAMED allow PORT-OK "$([ "$Q" -gt 1024 ] 2>/dev/null && echo PORT-OK)"

@@ -69,6 +69,7 @@ PROFILE_EXTRA = ETC + "/box-extra.sb"         # root-only local additions to the
 PF_FILE = ETC + "/pf.anchor"
 PF_TOKEN = ETC + "/secret/pf.token"
 ANCHOR = "com.apple/kaptyorka"
+TOOLS_TABLE = "kaptools"                      # pf table: the vendor addresses the tool installer may reach now
 LAUNCHD = "/Library/LaunchDaemons"
 LABEL = "com.kaptyorka"
 RELAY_USER, PROXY_USER, TOOLS_USER = "_kaptyorka", "_kapproxy", "_kaptools"
@@ -113,9 +114,16 @@ MACH_DENY = ("com.apple.pasteboard.1", "com.apple.CARenderServer", "com.apple.wi
              "com.apple.coreservices.appleevents")
 # read-only places of the computer a tool needs (the kit's list, /opt and /Applications narrowed)
 SYSTEM_READ = ("/usr", "/bin", "/sbin", "/System", "/Library", "/private/etc", "/private/var/db", "/dev")
-# ... and the parts of them the box must not read, even where Unix rights would let it
-SYSTEM_DENY = ("/private/etc/kaptyorka", "/Library/Keychains", "/Library/Preferences/SystemConfiguration",
+# ... and the parts of them the box must not read, even where Unix rights would let it: kaptyorka's
+# own files, keychains, the account database, and what tells about the computer and its owner
+# (installed software, system settings such as paired devices, other programs' data, crash
+# reports: red team round 7, finding 12)
+SYSTEM_DENY = ("/private/etc/kaptyorka", "/Library/Keychains", "/Library/Preferences", "/Library/Logs",
+               "/Library/Receipts", "/Library/Application Support", "/private/var/db/receipts",
                "/private/var/db/dslocal", "/private/var/db/sudo", "/private/etc/sudoers.d")
+
+
+OPENCODE_PARENTS = ("state/opencode/cfg", kc.OPENCODE_CFG)   # box-owned folders above OpenCode's locked ones
 
 
 def real(path: str) -> str:
@@ -234,8 +242,12 @@ def box_profile(box: str, person: str, proxy_port: int, darwin_dir: str = "", ex
     rw = [f"{home}/{d}" for d in kc.STATE_DIRS] + [real(box_tmp(box)), real(box_run(box)), team]
     if darwin_dir:
         rw.append(darwin_dir)
+    # the locked files and folders, and OpenCode's two box-owned folders above its locked ones: a
+    # literal deny covers the path itself (its rename, removal, mode), not what is made inside it,
+    # so the box cannot swap the folder that holds them (red team round 7, finding 5)
     locked = [f"{home}/{dst}" for _, dst in kc.LOCKED_FILES] + \
-             [f"{home}/{kc.OPENCODE_CFG}/{d}" for d in kc.OPENCODE_LOCKED_DIRS]
+             [f"{home}/{kc.OPENCODE_CFG}/{d}" for d in kc.OPENCODE_LOCKED_DIRS] + \
+             [f"{home}/{d}" for d in OPENCODE_PARENTS]
     own = real(f"{kc.BOXES}/{box}")
     lines = [
         f";; kaptyorka box profile for kap-{box} (written by root at every start; TEST VERSION)",
@@ -341,7 +353,9 @@ def pf_rules(boxes: Dict[int, int], relay_uid: int, proxy_uid: int, tools_uid: i
     ports = sorted(boxes.values())
     if any(u not in boxes or not 1024 < int(p) < 65536 or int(p) in ports for u, p in opencode.items()):
         raise Refuse("bad OpenCode port for pf")
-    out = ["# kaptyorka (secure design v2, 10.1): written by root; TEST VERSION"]
+    out = ["# kaptyorka (secure design v2, 10.1): written by root; TEST VERSION",
+           # filled by the tool installer (kap_tools.pf_allow) with its vendor's addresses while it runs
+           f"table <{TOOLS_TABLE}> persist"]
     # the box's own listener answers through the state its incoming SYN makes: pf does not see the
     # listener's user on its outgoing answer (the forwarder's answer passes its user's blocks, CI
     # run 7), so a pass out by user there never matches and the drop of answers from the port
@@ -371,7 +385,7 @@ def pf_rules(boxes: Dict[int, int], relay_uid: int, proxy_uid: int, tools_uid: i
                 f"block drop out quick inet6 proto {{ tcp udp }} from any to {{ {PRIVATE6} }} user {uid}"]
     out += [f"pass out quick proto tcp from any to any port {{ 443 22 }} user {proxy_uid}",
             f"block drop out quick proto {{ tcp udp }} all user {proxy_uid}",
-            f"pass out quick proto tcp from any to any port 443 user {tools_uid}",
+            f"pass out quick proto tcp from any to <{TOOLS_TABLE}> port 443 user {tools_uid}",
             f"block drop out quick proto {{ tcp udp }} all user {tools_uid}"]
     return "\n".join(out) + "\n"
 
@@ -1167,12 +1181,39 @@ def write_locked(box: str, dst: str, data: bytes) -> None:
         os.close(dfd)
 
 
+def locked_ok(box: str, dst: str, want: bytes) -> bool:
+    """A locked file is root's, a plain file with one link and holds want. Read without following
+    a link on the way and without waiting on a pipe a chat put there (red team round 7, finding 10)."""
+    try:
+        fd = kr.open_box_file(f"{kc.box_home(box)}/{dst}", os.O_RDONLY, (0,))
+    except Refuse:
+        return False
+    try:
+        return os.read(fd, len(want) + 1) == want
+    finally:
+        os.close(fd)
+
+
 def lock_settings(box: str) -> None:
+    """The locked tool settings put back, and OpenCode's locked folders root's and empty: whatever
+    a chat put in one (through a rename of a folder above it, red team round 7, finding 5) is
+    removed."""
     for src, dst in kc.LOCKED_FILES:
         want = kr.read_text(f"{kc.BOXCONF}/{src}").encode()
-        p = f"{kc.box_home(box)}/{dst}"
-        if not os.path.lexists(p) or kr.read_text(p).encode() != want or os.lstat(p).st_uid:
+        if not locked_ok(box, dst, want):
             write_locked(box, dst, want)
+    parent = f"{kc.box_home(box)}/{kc.OPENCODE_CFG}"
+    kr.lock_dirs(parent, kc.OPENCODE_LOCKED_DIRS)
+    pfd = kr.open_dir(parent)
+    try:
+        for n in kc.OPENCODE_LOCKED_DIRS:
+            fd = os.open(n, kr.O_DIR, dir_fd=pfd)
+            try:
+                kr.empty_fd(fd)
+            finally:
+                os.close(fd)
+    finally:
+        os.close(pfd)
 
 
 def write_box_secrets(person: str, box: str) -> int:
@@ -1350,6 +1391,38 @@ def kill_box_procs_in(box: str, top: str) -> int:
 
 # ---------------------------------------------------------------------------- the helper
 
+def count_helper_chats(ps_text: str, helpers) -> int:
+    """From `ps -ax -o pid=,ppid=,comm=,args=`: the helper chats (`claude -p ... --strict-mcp-config`,
+    kap_helper starts each as its own child) of the helper pids given, by their program or their
+    arguments (Node may rewrite the arguments ps shows)."""
+    n = 0
+    for line in ps_text.splitlines():
+        p = line.split(None, 3)
+        if len(p) < 3 or not p[1].isdigit() or int(p[1]) not in helpers:
+            continue
+        if os.path.basename(p[2]) == "claude" or "--strict-mcp-config" in (p[3] if len(p) > 3 else "").split():
+            n += 1
+    return n
+
+
+def helper_chats(box: str = "") -> int:
+    """How many helper chats run now, in one box or all: they have no chat record, so an update or
+    a tool switch would miss them (red team round 7, finding 9)."""
+    helpers = set()
+    for b in ([box] if box else boxes()):
+        t = kr.read_text(f"{RUNBOX}/{kc.check_box(b)}.helper.pid").strip()
+        try:
+            uid = pwd.getpwnam(kc.box_user(b)).pw_uid
+        except KeyError:
+            continue
+        if t.isdigit() and alive(int(t)) and proc_uid(int(t)) == uid:
+            helpers.add(int(t))
+    if not helpers:
+        return 0
+    ps = run(["/bin/ps", "-ax", "-ww", "-o", "pid=,ppid=,comm=,args="], check=False, timeout=30)
+    return count_helper_chats(ps.stdout, helpers)
+
+
 def start_helper(person: str, box: str) -> None:
     """The box helper (5.1) as a background box process: same profile, same self-check; it ends
     itself ten minutes after the last chat."""
@@ -1359,10 +1432,10 @@ def start_helper(person: str, box: str) -> None:
         return
     uid, gid, _ = ids(box)
     log = f"{kc.box_home(box)}/.cache/kaptyorka-helper.log"
-    try:
-        out = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+    try:   # .cache is the box's: a hard link it put there must not be handed to it (round 7, finding 4)
+        out = kr.open_box_file(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, (0, uid))
         os.fchown(out, uid, gid)
-    except OSError:
+    except (Refuse, OSError):
         out = os.open(os.devnull, os.O_WRONLY)
     try:
         p = popen_box(person, box, [python(), "-I", kc.BOXCODE + "/helper.py", "run", "--idle", "600"],

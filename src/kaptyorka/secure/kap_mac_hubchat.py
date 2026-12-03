@@ -42,13 +42,16 @@ NOT_COVERED = ("  Note (macOS): your own programs see the team folder exactly as
 
 
 def apply_acl(path: str, group: str) -> None:
-    """The share group's inherited ACL on every folder and file below path (find never follows a
-    link; path's top is root's or the person's 0700 while this runs, so the box cannot swap a
-    thing inside)."""
+    """The share group's inherited ACL on every folder and file below path, then on path itself.
+    No link is followed (find -P, chmod -h: BSD chmod follows a link named on its command line,
+    red team round 7, finding 1). path is root's or the person's 0700 until its own entry goes
+    on last, so the box reaches nothing inside while find and chmod walk it."""
     ace = km.acl_entry(group)
     flat = ace.replace(",file_inherit,directory_inherit", "")
-    km.run(["/usr/bin/find", path, "-type", "d", "-exec", "/bin/chmod", "+a", ace, "{}", "+"], timeout=600)
-    km.run(["/usr/bin/find", path, "-type", "f", "-exec", "/bin/chmod", "+a", flat, "{}", "+"], timeout=600)
+    for kind, entry in (("d", ace), ("f", flat)):
+        km.run(["/usr/bin/find", "-P", path, "-mindepth", "1", "-type", kind, "-exec", "/bin/chmod", "-h", "+a",
+                entry, "{}", "+"], timeout=600)
+    km.run(["/bin/chmod", "-h", "+a", ace, path], timeout=60)
 
 
 def drop_acl(path: str) -> None:
@@ -199,6 +202,23 @@ def add_folder(person: str, path: str, name: str, yes: bool, force: bool = False
            *[f"  {n}" for n in notes], *NOT_COVERED)
 
 
+def new_team_dir(top: str, uid: int, gid: int, group: str) -> None:
+    """An empty team folder: made root's 0700, the share group's entry put on it while no one else
+    can reach it, checked to be the same empty folder, and only then given to the box (red team
+    round 7, finding 1: given first, a running chat could fill it and swap a link into find's walk)."""
+    kr.mkdir(top, 0o700, 0, 0)
+    fd = kr.open_dir(top)
+    try:
+        km.run(["/bin/chmod", "-h", "+a", km.acl_entry(group), top], timeout=60)
+        st, lst = os.fstat(fd), os.lstat(top)
+        if (st.st_dev, st.st_ino) != (lst.st_dev, lst.st_ino) or os.listdir(fd):
+            raise Refuse(f"{top} changed while it was made; nothing was kept")
+        os.fchown(fd, uid, gid)
+        os.fchmod(fd, 0o2770)
+    finally:
+        os.close(fd)
+
+
 def add_git(person: str, url: str, name: str) -> None:
     url, host, port, default = kc.parse_git_url(url)
     name = kc.check_name(name or default)
@@ -227,9 +247,8 @@ def add_git(person: str, url: str, name: str) -> None:
         if added:
             kr.write_file(allow_path, text)
         top = km.team_path(person, name)
-        kr.mkdir(top, 0o2770, buid, sgid)
-        apply_acl(top, kc.share_group(box))
         try:
+            new_team_dir(top, buid, sgid, kc.share_group(box))
             km.repair_before_start(person, box)
             problems = km.outside_check(person, box)
             if problems:
@@ -304,6 +323,17 @@ def return_place(person: str, entry: dict):
     raise Refuse("no free name in your home to put the folder back")
 
 
+def end_procs_in(box: str, where: str, rounds: int = 3) -> bool:
+    """True once no program of the box is left in where; False when one still was in the last
+    round (one that keeps starting copies of itself would move with the folder into the
+    person's home, red team round 7, finding 8)."""
+    for _ in range(rounds + 1):
+        if km.kill_box_procs_in(box, where) == 0:
+            return True
+        time.sleep(0.2)
+    return False
+
+
 def remove(person: str, target: str, uninstall: bool = False) -> None:
     folders = kr.load_folders(person)
     entry = find_entry(person, target, folders)
@@ -318,10 +348,12 @@ def remove(person: str, target: str, uninstall: bool = False) -> None:
     try:
         os.fchown(fd, 0, 0)
         os.fchmod(fd, 0o700)
-        for _ in range(3):
-            if km.kill_box_procs_in(box, where) == 0:
-                break
-            time.sleep(0.2)
+        if not end_procs_in(box, where):
+            buid, _, sgid = km.ids(box)
+            os.fchown(fd, buid, sgid)
+            os.fchmod(fd, 0o2770)
+            raise Refuse(f"programs of the box still run in {name} after three rounds of ending them; nothing was "
+                         "changed. Try again in a minute")
         notes = kr.make_safe_for_git(fd)
         traps = kr.trap_files(fd, since, git=False)
         kr.take_tree(fd, pw.pw_uid, pw.pw_gid, team=False)
@@ -459,6 +491,10 @@ def main(argv) -> int:
             return 0
         if kc.unfinished_install():
             raise Refuse(kc.unfinished_install())
+        try:   # held shared until this command ends: no update installs under it (round 7, finding 9)
+            kap_update.lock_shared()
+        except BlockingIOError:
+            raise Refuse("kaptyorka is installing its own update right now: try again in a few minutes")
         cmd, rest = argv[0], argv[1:]
         opts = {"--name": "", "--yes": False, "--force": False}
         pos = []

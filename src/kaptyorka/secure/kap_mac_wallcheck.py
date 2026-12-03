@@ -43,6 +43,10 @@ LOCKED = (("claude/user-settings.json", "state/claude/settings.json"),
           ("cursor/sandbox.json", ".cursor/sandbox.json"),
           ("cursor/cli-config.json", ".cursor/cli-config.json"),
           ("kimi/mcp.json", "state/kimi/mcp.json"))
+OC_CFG = "state/opencode/cfg/opencode"             # kapcommon.OPENCODE_CFG and its locked folders
+OC_LOCKED = ("agent", "agents", "plugin", "plugins", "command", "commands", "mode", "modes", "tool", "tools",
+             "skill", "skills")
+OC_PARENTS = ("state/opencode/cfg", OC_CFG)         # kap_mac.OPENCODE_PARENTS: must not be renamable
 # places the box must not list, and places it must not write in (where plain rights might let it)
 NO_LIST = ("/Users", "/private/tmp", "/private/var/tmp", "/Users/Shared", "/private/etc/kaptyorka/secret",
            "/private/etc/kaptyorka/people", "/private/var/run/kaptyorka", "/Library/Keychains")
@@ -304,21 +308,44 @@ def main(argv) -> None:
     # M5 the locked tool settings: there, as root wrote them, and not writable
     for src, dst in LOCKED:
         p = os.path.join(home, dst)
-        try:
-            with open(os.path.join(BOXCONF, src), "rb") as a, open(p, "rb") as b:
-                if a.read() != b.read():
-                    fail("M5", f"{p} differs from kaptyorka's copy")
-            st = os.lstat(p)
+        try:   # never waits on a pipe put in a locked file's place
+            fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            try:
+                st = os.fstat(fd)
+                if not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or st.st_nlink != 1:
+                    fail("M5", f"{p} is not root's file")
+                with open(os.path.join(BOXCONF, src), "rb") as a:
+                    if a.read() != os.read(fd, 1 << 20):
+                        fail("M5", f"{p} differs from kaptyorka's copy")
+            finally:
+                os.close(fd)
         except OSError as e:
             fail("M5", f"{p} gave {en(e)}")
-        if not stat.S_ISREG(st.st_mode) or st.st_uid != 0:
-            fail("M5", f"{p} is not root's file")
         try:
             fd = os.open(p, os.O_WRONLY | os.O_APPEND)
             os.close(fd)
             fail("M5", f"{p} is writable")
         except OSError:
             pass
+    # ... OpenCode's locked folders root's and empty, and the folders above them not renamable: a
+    # swapped settings folder would bring its own plugins (red team round 7, finding 5)
+    for d in OC_LOCKED:
+        p = os.path.join(home, OC_CFG, d)
+        try:
+            st = os.lstat(p)
+            inside = os.listdir(p)
+        except OSError as e:
+            fail("M5", f"{p} gave {en(e)}")
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != 0 or inside:
+            fail("M5", f"{p} is not root's empty folder")
+    for d in OC_PARENTS:
+        p = os.path.join(home, d)
+        try:
+            os.rename(p, f"{p}.kapcheck-{os.getpid()}")
+        except OSError:
+            continue
+        os.rename(f"{p}.kapcheck-{os.getpid()}", p)
+        fail("M5", f"{p} can be renamed (OpenCode's locked folders could be swapped)")
     # M6 the person's and the computer's services: canaries on loopback, on this computer's own
     # addresses and on a Unix socket; the internet directly; name lookups
     for host, port in [("127.0.0.1", CANARY_TCP_LO), ("127.0.0.1", CANARY_TCP_ANY)] + \

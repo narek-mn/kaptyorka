@@ -256,6 +256,83 @@ def open_dir(path: str) -> int:
     return fd
 
 
+def mkdir_nofollow(path: str, mode: int, uid: int = 0, gid: int = 0) -> None:
+    """mkdir, with every folder on the way opened without following a link (open_dir): for a
+    folder below one the box owns, where a link swapped in above the last part would make root
+    create or re-own a folder elsewhere (red team round 7, finding 10)."""
+    pfd = open_dir(os.path.dirname(path))
+    try:
+        name = os.path.basename(path)
+        try:
+            os.mkdir(name, 0o700, dir_fd=pfd)
+        except FileExistsError:
+            pass
+        try:
+            fd = os.open(name, O_DIR, dir_fd=pfd)
+        except OSError:
+            raise Refuse(f"{path} exists and is not a folder")
+        try:
+            os.fchown(fd, uid, gid)
+            os.fchmod(fd, mode)
+        finally:
+            os.close(fd)
+    finally:
+        os.close(pfd)
+
+
+def empty_fd(dfd: int, depth: int = 0) -> None:
+    """Everything below the open folder dfd removed, through descriptors only: no link is followed
+    and a folder swapped for another while this runs is left alone (red team round 7, finding 2:
+    root emptying a folder by path deleted wherever a link swapped in pointed)."""
+    if depth > 256:
+        raise Refuse("folder tree too deep")
+    for name in os.listdir(dfd):
+        try:
+            st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+        except OSError:
+            continue
+        if stat.S_ISDIR(st.st_mode):
+            try:
+                fd = os.open(name, O_DIR, dir_fd=dfd)
+            except OSError:
+                continue
+            try:
+                fst = os.fstat(fd)
+                if (fst.st_dev, fst.st_ino) != (st.st_dev, st.st_ino):
+                    continue
+                empty_fd(fd, depth + 1)
+            finally:
+                os.close(fd)
+            try:
+                os.rmdir(name, dir_fd=dfd)
+            except OSError:
+                pass
+        else:
+            try:
+                os.unlink(name, dir_fd=dfd)
+            except OSError:
+                pass
+
+
+def open_box_file(path: str, flags: int, uids, mode: int = 0o600) -> int:
+    """A plain file in a folder the box can write, opened by root without following a link on the
+    way or at the end, and without waiting on a pipe; refused (Refuse) unless it is a plain file
+    with one link, owned by one of uids. A hard link the box made to a file of someone else has
+    two links (red team round 7, finding 4: root's fchown on it would hand that file to the box)."""
+    dfd = open_dir(os.path.dirname(path))
+    try:
+        fd = os.open(os.path.basename(path), flags | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, mode, dir_fd=dfd)
+    except OSError as e:
+        raise Refuse(f"{path}: {os.strerror(e.errno)}")
+    finally:
+        os.close(dfd)
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_uid not in uids:
+        os.close(fd)
+        raise Refuse(f"{path} is not a plain file of its own (a link, a pipe, or someone else's)")
+    return fd
+
+
 # posix ACL as the kernel stores it (system.posix_acl_default): version 2, then (tag, perm, id)
 ACL_USER_OBJ, ACL_GROUP_OBJ, ACL_GROUP, ACL_MASK, ACL_OTHER = 0x01, 0x04, 0x08, 0x10, 0x20
 NO_ID = 0xFFFFFFFF
@@ -751,7 +828,7 @@ def _read_box_file(home_fd: int, rel: str, limit: int = 256 * 1024) -> str:
             os.close(f)
     try:
         st = os.fstat(ffd)
-        if not stat.S_ISREG(st.st_mode) or st.st_size > limit:
+        if not stat.S_ISREG(st.st_mode) or st.st_size > limit or st.st_nlink != 1:   # a hard link: not the box's own
             return ""
         return os.read(ffd, limit).decode("utf-8", "replace")
     finally:
@@ -841,9 +918,9 @@ def _sanitize_gitdir(gfd: int, rel: str, notes: List[str]) -> None:
         st = None
     if st is not None:
         if stat.S_ISREG(st.st_mode) and st.st_size <= 1 << 20:
-            fd = os.open("config", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=gfd)
-            with os.fdopen(fd, "rb") as f:
-                text = f.read(1 << 20).decode("utf-8", "replace")
+            fd = os.open("config", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=gfd)
+            with os.fdopen(fd, "rb") as f:   # never waits on a pipe swapped in since the stat
+                text = f.read(1 << 20).decode("utf-8", "replace") if stat.S_ISREG(os.fstat(fd).st_mode) else ""
             new, dropped = kc.safe_git_config(text)
             tmp = f".config.{secrets.token_hex(4)}"
             nfd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=gfd)

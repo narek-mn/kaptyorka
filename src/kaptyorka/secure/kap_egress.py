@@ -45,8 +45,39 @@ def parse_allow(text: str):
     return out
 
 
+IFCONFIG_RX = re.compile(r"^\s*inet6? ([0-9a-fA-F:.]+)(?:%\S+)?", re.M)
+_mac_cache = [0.0, set()]
+
+
+def parse_ifconfig(text: str):
+    out = set()
+    for m in IFCONFIG_RX.finditer(text):
+        try:
+            out.add(ipaddress.ip_address(m.group(1)))
+        except ValueError:
+            pass
+    return out
+
+
+def mac_addresses(now: float = 0.0):
+    """macOS has no /proc: every address of this Mac from ifconfig (a public IPv6 address is
+    common at home; red team round 7, finding 7), asked again at most every 10 seconds."""
+    import subprocess
+    now = now or time.monotonic()
+    if now - _mac_cache[0] > 10 or not _mac_cache[0]:
+        try:
+            r = subprocess.run(["/sbin/ifconfig"], capture_output=True, text=True, timeout=10,
+                               stdin=subprocess.DEVNULL, env={"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"})
+            _mac_cache[:] = [now, parse_ifconfig(r.stdout)]
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return set(_mac_cache[1])
+
+
 def own_addresses():
     """Every address of this laptop (all interfaces), from the kernel's tables."""
+    if sys.platform == "darwin":
+        return mac_addresses()
     s, prev = set(), None
     try:
         for line in open("/proc/net/fib_trie"):

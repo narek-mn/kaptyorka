@@ -348,7 +348,7 @@ def chats_running() -> int:
             from . import kap_mac
         else:
             import kap_mac
-        return len(kap_mac.chats())
+        return len(kap_mac.chats()) + kap_mac.helper_chats()
     return len(_units("kapbox-*-chat-*", "kapbox-*-clone-*")) + helper_chats()
 
 

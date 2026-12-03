@@ -307,9 +307,8 @@ def ensure_box(person: str) -> None:
     kr.mkdir(root, 0o710, 0, bgid)
     kr.mkdir(home, 0o750, 0, bgid)
     kr.mkdir(home + "/state", 0o750, 0, bgid)
-    for d in kc.STATE_DIRS + ("state/opencode/cfg", kc.OPENCODE_CFG):
-        kr.mkdir(f"{home}/{d}", 0o700, buid, bgid)
-    kr.lock_dirs(f"{home}/{kc.OPENCODE_CFG}", kc.OPENCODE_LOCKED_DIRS)
+    for d in kc.STATE_DIRS + ("state/opencode/cfg", kc.OPENCODE_CFG):   # no link followed below a box folder
+        kr.mkdir_nofollow(f"{home}/{d}", 0o700, buid, bgid)
     km.lock_settings(box)
     kr.mkdir(km.box_tmp(box), 0o700, buid, bgid)
     kr.mkdir(km.box_run(box), 0o700, buid, bgid)
@@ -602,6 +601,15 @@ def rejoin(a) -> int:
     return 0
 
 
+def end_box_procs(box: str) -> None:
+    for rec in km.chats(box):
+        km.stop_chat(rec)
+    try:
+        km.run(["/usr/bin/pkill", "-KILL", "-U", str(pwd.getpwnam(kc.box_user(box)).pw_uid)], check=False)
+    except KeyError:
+        pass
+
+
 def remove(a) -> int:
     people = ks.installed_people()
     if a.get("--person"):
@@ -620,18 +628,14 @@ def remove(a) -> int:
             folders = kr.load_folders(person)
         except (Refuse, ValueError, KeyError):
             folders = {}
+        box = person
+        end_box_procs(box)   # before its folders go back (red team round 7, finding 8)
         for name in sorted(folders):
             try:
                 mh.remove(person, name, uninstall=True)
             except (Refuse, OSError) as e:
                 failed.append(f"{name}: {e}")
-        box = person
-        for rec in km.chats(box):
-            km.stop_chat(rec)
-        try:
-            km.run(["/usr/bin/pkill", "-KILL", "-U", str(pwd.getpwnam(kc.box_user(box)).pw_uid)], check=False)
-        except KeyError:
-            pass
+        end_box_procs(box)
         km.unload_daemon(f"egress.{box}")
         try:
             km.run(["/usr/sbin/dseditgroup", "-o", "edit", "-d", person, "-t", "user", kc.share_group(box)], check=False)

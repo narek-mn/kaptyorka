@@ -564,16 +564,21 @@ def test_the_mac_tool_install_gives_its_installer_the_temp_folder_and_empties_it
     monkeypatch.setattr(kt, "unreachable", lambda specs: "")
     monkeypatch.setattr(kt.kr, "mkdir", lambda *a, **k: None)
     monkeypatch.setattr(kt, "mac_user_temp", lambda pw: t)
-    emptied, ran = [], []
-    monkeypatch.setattr(kt, "empty_dir", emptied.append)
-    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: ran.append((cmd, kw))
+    monkeypatch.setattr(kt, "addresses", lambda hosts: {"code.kimi.com": ["203.0.113.7", "2001:db8::7"]})
+    steps, ran = [], []
+    monkeypatch.setattr(kt, "empty_dir", lambda path, uid: steps.append(("empty", path, uid)))
+    monkeypatch.setattr(kt, "end_user_procs", lambda uid: steps.append(("kill", uid)))
+    monkeypatch.setattr(kt, "pf_allow", lambda ips: steps.append(("pf", list(ips))))
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: ran.append((cmd, kw)) or steps.append(("run",))
                         or subprocess.CompletedProcess(cmd, 1, "", "mktemp: mkdtemp failed\n"))
     with pytest.raises(kc.Refuse, match="its installer failed"):
         kt.install_one_mac("kimi", "", say=lambda *a: None)
     [(cmd, kw)] = ran
     assert cmd[:2] == ["/usr/bin/sandbox-exec", "-p"] and f'(subpath "{t}")' in cmd[2]
     assert kw["env"]["TMPDIR"] == "/private/var/lib/kaptyorka-tool-stage-kimi/tmp" and kw["user"] == 499
-    assert emptied == [t]
+    # the vendor's addresses open for the run only; its user's leftovers end before its temp folder is emptied
+    assert steps == [("kill", 499), ("pf", ["2001:db8::7", "203.0.113.7"]), ("run",), ("pf", []), ("kill", 499),
+                     ("empty", t, 499)]
 
 
 def test_mac_workflow_runs_only_on_its_branch_or_by_hand_with_read_rights():

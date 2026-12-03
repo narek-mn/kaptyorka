@@ -407,8 +407,9 @@ def running_chats(tool: str) -> int:
     """How many chats of this tool run now, in any box of this computer; for claude also the
     box helper's helper chats (`claude -p`, red team round 6, finding 5: a switch or a prune
     would pull the program from under one)."""
-    if MAC:   # enter's chat records (kap_mac.CHATS), each still alive
-        return sum(1 for r in _km().chats() if r.get("tool") == tool)
+    if MAC:   # enter's chat records (kap_mac.CHATS), each still alive, and the helper's chats
+        return sum(1 for r in _km().chats() if r.get("tool") == tool) + \
+            (_km().helper_chats() if tool == "claude" else 0)
     n = 0
     for person in people():
         for box in kr.boxes_of(person):
@@ -574,27 +575,35 @@ MAC_TEMP_RX = re.compile(r"/private/var/folders/[A-Za-z0-9_+-]{1,8}/[A-Za-z0-9_+
 
 def mac_profile(stage: str, temp: str = "") -> str:
     """The vendor installer's Seatbelt profile on macOS: it writes only its own folder (and temp,
-    its user's own temporary folder, see mac_user_temp) and reads nobody's files. Its network is
-    pf's: only port 443 for its user (kap_mac.pf_rules); Seatbelt cannot name hosts."""
+    its user's own temporary folder, see mac_user_temp), reads nobody's files, the shared temp
+    folders or other disks, sees and signals no other process, and reaches no clipboard, screen
+    or Apple Events (the service profile's walls, red team round 7, finding 3). Its network is
+    pf's: port 443 of the vendor's addresses only, for its user (kap_mac.pf_rules, the table
+    TOOLS_TABLE that install_one_mac fills); Seatbelt cannot name hosts."""
+    km = _km()
     if not re.fullmatch(r"/private/var/lib/kaptyorka-tool-stage-[a-z-]{1,20}", stage):
         raise Refuse("bad stage folder")
     if temp and not MAC_TEMP_RX.fullmatch(temp):
         raise Refuse("bad temporary folder")
-    deny = ("/Users", "/private/etc/kaptyorka", "/private/var/lib/kap-team", "/private/var/run/kaptyorka",
-            "/private/var/run/kapbox", "/opt/kap-tools", "/opt/kaptyorka", "/Library/Keychains")
+    deny = ("/Users", "/Volumes", "/private/tmp", "/private/var/tmp", "/private/etc/kaptyorka",
+            "/private/var/lib/kap-team", "/private/var/run/kaptyorka", "/private/var/run/kapbox", "/opt/kap-tools",
+            "/opt/kaptyorka", "/Library/Keychains")
     return ('(version 1)(allow default)(deny file-write*)'
             f'(allow file-write* (subpath "{stage}") '
             + (f'(subpath "{temp}") ' if temp else "")
             + '(literal "/dev/null") (literal "/dev/tty") '
             '(literal "/dev/dtracehelper"))'
-            '(deny file-read* ' + " ".join(f'(subpath "{d}")' for d in deny) + ')')
+            '(deny file-read* ' + " ".join(f'(subpath "{d}")' for d in deny) + ')'
+            + "".join(km.PROC_WALL)
+            + '(deny mach-lookup ' + " ".join(f'(global-name "{n}")' for n in km.MACH_DENY) + ')')
 
 
 def mac_user_temp(pw) -> str:
     """The installer user's own temporary folder (/private/var/folders/../T), emptied. macOS mktemp
     takes it over TMPDIR whenever it makes the name itself (`mktemp -d`, `mktemp -d -t x`:
     confstr(_CS_DARWIN_USER_TEMP_DIR) first, Apple's shell_cmds mktemp.c), and Kimi's installer
-    does that, so the installer's profile lets it write there too. "" when there is none."""
+    does that, so the installer's profile lets it write there too. "" when there is none, or
+    when it is not a real folder of that user (empty_dir)."""
     import subprocess
     try:
         r = subprocess.run(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], user=pw.pw_uid, group=pw.pw_gid,
@@ -605,26 +614,50 @@ def mac_user_temp(pw) -> str:
     temp = os.path.realpath(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip() else ""
     if not MAC_TEMP_RX.fullmatch(temp):
         return ""
+    return temp if empty_dir(temp, pw.pw_uid) else ""
+
+
+def empty_dir(path: str, uid: int) -> bool:
+    """Everything in path removed, path itself kept (a vendor installer's leftovers). The folder
+    above it is the installer user's, so the vendor's script can swap path for a link to any
+    folder (red team round 7, finding 2): path is opened one part at a time without following a
+    link, must be a folder of uid, and is emptied through that descriptor only. False (nothing
+    removed) when it is not."""
     try:
-        st = os.lstat(temp)
-        if not stat.S_ISDIR(st.st_mode) or st.st_uid != pw.pw_uid:
-            return ""
-        empty_dir(temp)
-    except OSError:
-        return ""
-    return temp
+        fd = kr.open_dir(path)
+    except Refuse:
+        return False
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != uid:
+            return False
+        kr.empty_fd(fd)
+        return True
+    except (Refuse, OSError):
+        return False
+    finally:
+        os.close(fd)
 
 
-def empty_dir(path: str) -> None:
-    """Everything in path removed, path itself kept (a vendor installer's leftovers)."""
-    for e in os.scandir(path):
-        if e.is_dir(follow_symlinks=False):
-            shutil.rmtree(e.path, ignore_errors=True)
-        else:
-            try:
-                os.unlink(e.path)
-            except OSError:
-                pass
+def end_user_procs(uid: int) -> None:
+    """Every process of the installer's user ended (a vendor script may leave one behind that keeps
+    sending, red team round 7, finding 3); before its temp folder is emptied, so none races it."""
+    import subprocess
+    for _ in range(3):
+        if subprocess.run(["/usr/bin/pkill", "-KILL", "-U", str(int(uid))], stdin=subprocess.DEVNULL,
+                          capture_output=True, timeout=30).returncode != 0:   # 1: none was left
+            return
+        time.sleep(0.2)
+
+
+def pf_allow(ips) -> None:
+    """The addresses the installer's user may reach on 443 (pf's table in kaptyorka's anchor);
+    an empty list closes it again."""
+    import subprocess
+    km = _km()
+    cmd = ["/sbin/pfctl", "-a", km.ANCHOR, "-t", km.TOOLS_TABLE, "-T"]
+    cmd += ["replace", *ips] if ips else ["flush"]
+    subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
 
 
 def verify_in_box_mac(person: str, prog: str, want: str) -> str:
@@ -665,12 +698,17 @@ def install_one_mac(tool: str, ver: str, say=kr.say, auto: bool = False):
     url, hosts, program, how = VENDOR[key]
     if unreachable({tool: ver}):
         raise Refuse(f"cannot reach {hosts[0]}, where {tool} comes from: is this computer online?")
+    addrs = addresses(hosts)
+    if not addrs:
+        raise Refuse(f"cannot look up {hosts[0]}: is this computer online?")
     pw = pwd.getpwnam(MAC_USER)
     stage = MAC_STAGE + tool
+    end_user_procs(pw.pw_uid)
     shutil.rmtree(stage, ignore_errors=True)
     kr.mkdir(stage, 0o700, pw.pw_uid, pw.pw_gid)
     kr.mkdir(stage + "/tmp", 0o700, pw.pw_uid, pw.pw_gid)
     temp = mac_user_temp(pw)
+    pf_allow(sorted({ip for v in addrs.values() for ip in v}))
     say(f"Installing {tool}{' ' + ver if ver else ''} into the box with its vendor's installer ({url}) ...")
     env = {"HOME": stage, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "en_US.UTF-8", "TMPDIR": stage + "/tmp",
            "KAP_TOOL": key, "KAP_URL": url, "KAP_VERSION": ask, "KAP_PROGRAM": program}
@@ -709,9 +747,11 @@ def install_one_mac(tool: str, ver: str, say=kr.say, auto: bool = False):
         say(f"  {tool} {got} is in the box ({kc.TOOLS_DIR}/bin/{tool}).")
         return got
     finally:
+        pf_allow([])
+        end_user_procs(pw.pw_uid)
         shutil.rmtree(stage, ignore_errors=True)
         if temp:
-            empty_dir(temp)
+            empty_dir(temp, pw.pw_uid)
 
 
 def install(specs, say=kr.say):
