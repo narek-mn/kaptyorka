@@ -159,7 +159,6 @@ def test_the_readme_download_sends_the_download_value_never_the_code(tmp_path):
     assert code not in out
 
 
-
 @pytest.mark.skipif(shutil.which("shasum") is None, reason="needs shasum (perl)")
 @pytest.mark.parametrize("shell", ["bash", "dash"])
 @pytest.mark.parametrize("system", ["Linux", "Darwin"])
