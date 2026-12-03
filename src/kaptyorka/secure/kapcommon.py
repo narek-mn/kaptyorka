@@ -378,7 +378,8 @@ LOCKED_FILES = (  # (source in /etc/kaptyorka/box, place in the box home): read-
     ("cursor/sandbox.json", ".cursor/sandbox.json"),
     ("cursor/cli-config.json", ".cursor/cli-config.json"),
     # Kimi's user MCP list (only the helper). Its config.toml stays writable: Kimi rewrites it at
-    # /login and /model (research 19, 3.4), so box-exec puts the hooks back in it at every start
+    # /login and /model (research 19, 3.4), so box-exec puts the hooks back in it at every start and takes
+    # out every other hook and program setting (kap_box_exec.kimi_hooks)
     ("kimi/mcp.json", "state/kimi/mcp.json"),
 )
 # OpenCode's global config folder must stay writable (D5), so the folders in it that would load
