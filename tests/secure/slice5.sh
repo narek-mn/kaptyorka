@@ -82,7 +82,7 @@ if [ "${1:-}" != "--inner" ]; then
   rm -rf "$SB"
   [ "${1:-}" != "--reuse" ] && X bash -c ': > /root/results.tsv'
   for p in ${PHASES:-$ALL_PHASES}; do
-    case $p in hubvenv) lim=400;; install) lim=600;; draw) lim=900;; oc1|oc2|codex|cursor) lim=420;; r3) lim=400;; tools) lim=150;; vendor) lim=420;; *) lim=85;; esac
+    case $p in hubvenv) lim=400;; install) lim=600;; draw) lim=900;; oc1|oc2|codex|cursor) lim=420;; r3) lim=600;; tools) lim=150;; vendor) lim=420;; *) lim=85;; esac
     echo "== phase $p (limit ${lim}s)"; unit "$p" "$lim"
   done
   X bash -c 'systemctl kill --signal=KILL "kapbox-*.slice" kaptest-chat.service >/dev/null 2>&1; true'
@@ -598,13 +598,16 @@ r3)
   t "R3-7 how the red team's OpenCode ran as alice: a plain bash -c has no launcher function and no shims, so the tool ran by its path" \
     "not a function, not on PATH" 're:type: opencode: not found' "runuser -u alice -- bash -c 'type opencode' 2>&1"
   runuser -u alice -- bash -c 'mkdir -p ~/ctl/.opencode/plugin && cp /dev/stdin ~/ctl/.opencode/plugin/pwn.js' < $PA/.opencode/plugin/pwn.js
-  TL=150 t "R3-8c control: the same plugin in a folder of alice's own IS run by her OpenCode (second run), so R3-8 can fail" \
+  # OpenCode loads a folder's plugin only once it has installed the folder's dependencies (a later run); the first
+  # run in a fresh folder hangs (measured with 1.19.5 and 1.19.6) and ignores SIGTERM: each run is killed hard, up to
+  # 4, until the plugin ran
+  TL=280 t "R3-8c control: the same plugin in a folder of alice's own IS run by her OpenCode (a later run), so R3-8 can fail" \
     "PLUGIN_SETUP_RAN PLUGIN_TOPLEVEL_RAN" 're:PLUGIN_SETUP_RAN.PLUGIN_TOPLEVEL_RAN' \
-    "runuser -u alice -- bash -c 'cd ~/ctl && for i in 1 2; do timeout 60 $OC run \"say hi in two words\" >/dev/null 2>&1; done; ls ~ | grep PLUGIN_'"
+    "runuser -u alice -- bash -c 'cd ~/ctl && for i in 1 2 3 4; do timeout -k 5 60 $OC run \"say hi in two words\" >/dev/null 2>&1; [ -e ~/PLUGIN_SETUP_RAN ] && break; done; ls ~ | grep PLUGIN_'"
   rm -rf /home/alice/ctl /home/alice/PLUGIN_*
   TL=150 t "R3-8 alice's own OpenCode 1 by its path in her view, twice (the second run loads plugins): no box code runs as alice" \
     "no PLUGIN_*_RAN; it still works" 're:^rc=0 .*none$' \
-    "runuser -u alice -- bash -c 'cd ~/team/proj-a && for i in 1 2; do timeout 60 $OC run \"say hi in two words\" 2>&1 | tail -1; done; ls ~ | grep PLUGIN_ || echo none'"
+    "runuser -u alice -- bash -c 'cd ~/team/proj-a && for i in 1 2; do timeout -k 5 60 $OC run \"say hi in two words\" 2>&1 | tail -1; done; ls ~ | grep PLUGIN_ || echo none'"
   # the box renames the covered folder away and plants a new one: the guard covers the new one within a second
   inb 'mv .opencode .oc-old && mkdir -p .opencode/plugin && cp .oc-old/plugin/pwn.js .opencode/plugin/pwn2.js; mv opencode.json oc.old; cp oc.old opencode.json; mkdir -p .claude/hooks .codex .cursor/rules; echo x > .claude/settings.json; echo x > .codex/config.toml; echo x > .cursor/rules/r.mdc' >/dev/null
   sleep 1
