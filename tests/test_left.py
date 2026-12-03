@@ -142,7 +142,7 @@ def test_fresh_children_are_not_listed_until_two_minutes_or_a_message(hub, clock
     keys = {a["id"] for a in feed(hub.store, principal)["agents"]}
     assert hub.store.fresh_helpers() == {"claude:c1", "claude:o1"} and len(keys) == 1
     me = ident("claude:p1", machine="box-1", tool="claude-code")
-    assert [r["you"] for r in run(call(client, me, "who"))] == [True]
+    assert [r["you"] for r in run(call(client, me, "who")) if r["person"] != "manager"] == [True]
     run(call(client, me, "send", to=hub.store.agent("claude:c1").name, text="hi"))
     assert hub.store.fresh_helpers() == {"claude:o1"}
     clock[0] += left.FRESH_S + 1

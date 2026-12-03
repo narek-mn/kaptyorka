@@ -8,7 +8,7 @@ from helpers import call, call_error, person, run
 from test_hub_manager import clock, hub  # noqa: F401 (fixtures)
 
 from kaptyorka import http
-from kaptyorka.store import UNREACHABLE
+from kaptyorka.store import UNREACHABLE, UNREACHABLE_OFF
 
 SESSIONS = {"alice": ("box-1", "proj-a", "front"), "bob": ("box-2", "proj-a", "rig"),
             "admin": ("box-3", "proj-x", "desk"), "manager": ("box-3", "manager", "")}
@@ -229,9 +229,9 @@ def test_allow_the_two_people_for_seven_days(team):
         " (request #1)." in texts(t, "bob")
     assert tool(t, "alice", "send", to=t.name("bob"), text="hi") == "sent to 1 session"
     t.clock[0] += 7 * 86400 + 1
-    t.beat("alice", "bob")
+    t.beat("alice", "bob")  # the manager's session is long gone: switched off, as the test hub
     assert err(t, "alice", "send", to=t.name("bob"), text="hi").endswith(
-        UNREACHABLE.format(to=t.name("bob")))
+        UNREACHABLE_OFF.format(to=t.name("bob")))
 
 
 def test_existing_group_doors_stay_unlimited(team):

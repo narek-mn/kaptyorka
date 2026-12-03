@@ -21,7 +21,7 @@ def test_hook_start_uses_the_new_brief(hub, home, monkeypatch, capsys):
     monkeypatch.setattr(hook, "identify", lambda machine, workspace=None:
                         Identity("claude:1", machine, "claude-code", "proj-a"))
     assert hook.main("claude-code", "start") == 0
-    assert capsys.readouterr().out.startswith("You are `pc/claude-code/proj-a`")
+    assert "\n\nYou are `pc/claude-code/proj-a`" in capsys.readouterr().out  # after the manager-off line
 
 
 def test_hook_prompt_with_nothing_unread_prints_nothing(hub, home, monkeypatch, capsys):

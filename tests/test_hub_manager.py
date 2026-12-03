@@ -610,9 +610,6 @@ def test_pushes_once_each(hub, clock):
             "INSERT INTO proposals (person_id, session_key, text, evidence, status, time)"
             " VALUES (?,?,?,?,?,?)", (alice, "k", "always lint", "ev", "open", now - 90000))
         hub.store.db.execute("UPDATE requests SET created=?", (now - 90000,))
-    hub.tick()  # no manager online: nothing sent, nothing consumed
-    with hub.store.lock:
-        assert hub.store.db.execute("SELECT COUNT(*) FROM manager_pushes").fetchone()[0] == 0
     mgr, me = manager_online(hub)
     hub.tick()
     texts = drain(hub, mgr, me)

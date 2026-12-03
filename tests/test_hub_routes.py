@@ -8,6 +8,10 @@ from kaptyorka import http
 from kaptyorka.auth import Auth
 from helpers import call, call_error, fenced, run
 
+from kaptyorka.brief import MANAGER_OFF
+
+OFF = MANAGER_OFF + "\n\n"  # the test hub runs with the manager switched off
+
 PC = {"key": "claude:1", "machine": "pc", "tool": "claude-code", "project": "proj-a"}
 BOX2 = {"key": "claude:2", "machine": "box-2", "tool": "claude-code", "project": "proj-b"}
 BOX2_NAME = "box-2/claude-code/proj-b"
@@ -161,18 +165,18 @@ def test_brief_start_summary_exact(hub):
     run(call(hub, PC, "who"))
     run(call(hub, BOX2, "notes_write", topic="proj-a-api", text="v1"))
     hub_send(hub, BOX2, "pc/claude-code/proj-a", "ping")
-    assert brief(hub, PC, "start") == (
+    assert brief(hub, PC, "start") == OFF + (
         f"You are `pc/claude-code/proj-a`, {ADMIN_NAME}, on pc. 1 other online:"
         " box-2/claude-code/proj-b (idle). 1 unread message. Only sessions in team project folders reach the hub. Board topics: proj-a-api.\n\n"
         "Unread messages:\n\nKaptyorka message from box-2/claude-code/proj-b:\n\n" + fenced("ping"))
     # again within the cache's 10 s: the delivered message is not repeated as unread
-    assert brief(hub, PC, "start") == (
+    assert brief(hub, PC, "start") == OFF + (
         f"You are `pc/claude-code/proj-a`, {ADMIN_NAME}, on pc. 1 other online:"
         " box-2/claude-code/proj-b (idle). 0 unread messages. Only sessions in team project folders reach the hub. Board topics: proj-a-api.")
 
 
 def test_brief_start_alone_plural_no_topics(hub):
-    assert brief(hub, PC, "start") == \
+    assert brief(hub, PC, "start") == OFF + \
         f"You are `pc/claude-code/proj-a`, {ADMIN_NAME}, on pc. No one else online." \
         " 0 unread messages. Only sessions in team project folders reach the hub."
     box2_online(hub, activity="")
@@ -182,7 +186,7 @@ def test_brief_start_alone_plural_no_topics(hub):
     run(call(hub, PC, "notes_write", topic="b", text="2"))
     hub_send(hub, BOX2, "pc/claude-code/proj-a", "one")
     hub_send(hub, BOX2, "pc/claude-code/proj-a", "two")
-    assert brief(hub, PC, "start") == (  # a new message breaks the 10 s cache
+    assert brief(hub, PC, "start") == OFF + (  # a new message breaks the 10 s cache
         f"You are `pc/claude-code/proj-a`, {ADMIN_NAME}, on pc. 2 others online:"
         " box-2/claude-code/proj-b, box-1/opencode/nav (busy). 2 unread messages."
         " Only sessions in team project folders reach the hub. Board topics: b, a.\n\nUnread messages:\n\n"

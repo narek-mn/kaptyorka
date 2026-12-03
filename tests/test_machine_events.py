@@ -331,12 +331,15 @@ def test_the_hub_changes_only_its_own_section(hub, clock):
 
 
 def test_switched_off_manager_still_gets_the_note(hub, clock):
+    """Switched off, the note is written and the admins hear the event from the hub itself."""
     d = team(hub, "jet-1")
     beat(hub, d)
     assert len(event_lines(hub)) == 1
     with hub.store.lock:
-        assert hub.store.db.execute("SELECT COUNT(*) FROM messages WHERE text LIKE"
-                                    " 'machine event:%'").fetchone()[0] == 0
+        rows = hub.store.db.execute("SELECT to_key, text FROM messages WHERE text LIKE"
+                                    " 'machine event:%'").fetchall()
+    assert rows and all(r["to_key"].startswith("web:") and r["text"].startswith("Machine event: ")
+                        and "Follow your machine-events rule" not in r["text"] for r in rows)
 
 
 # ---------- the bridge's side ----------

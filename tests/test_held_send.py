@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 from helpers import call, call_error, person, run
 
-from kaptyorka.store import UNREACHABLE, session_id
+from kaptyorka.store import UNREACHABLE_OFF, session_id
 
 
 def ident(key):
@@ -72,4 +72,4 @@ def test_held_send_checks_doors_like_an_online_one(team):
     team.beat("alice", "admin")
     err_gone = call_error(team.as_("alice"), ident(team.keys["alice"]), "send", to="bob-desk",
                           text="x")
-    assert err_online == err_gone and err_gone.endswith(UNREACHABLE.format(to="bob-desk"))
+    assert err_online == err_gone and err_gone.endswith(UNREACHABLE_OFF.format(to="bob-desk"))

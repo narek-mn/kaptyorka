@@ -9,13 +9,14 @@ from kaptyorka.hub_feed import session_row
 from kaptyorka.rules import HEADING as RULES_HEADING, TRAILER as RULES_TRAILER
 from kaptyorka.secure.kap_fence import fence, inline
 from kaptyorka.tricks import check_tricks
-from kaptyorka.store import Agent, KaptyorkaError, Note, Store, attach_line
+from kaptyorka.store import OFF_ROUTE, Agent, KaptyorkaError, Note, Store, attach_line
 
 BUDGET = 6000  # characters
 CACHE_S = 10
 WORKER_BRIEF_S = 300  # a worker session this young hears its task in the start brief
 RULES_POINTER = "Team rules are longer than fit here; read them with rules()."
 STATE_POINTER = "… (read the rest with state(project))"
+MANAGER_OFF = f"Manager: switched off, so do not message it or wait for it; {OFF_ROUTE}."
 
 _CACHE: Dict[str, Tuple[float, int, str]] = {}
 
@@ -188,9 +189,11 @@ def compose(store, ws, ms, agent: Agent, principal, rules_text: str = "",
         if note is not None:
             head = f"State of {project}:\n{note_origin(note)}\n"
 
+    off = MANAGER_OFF if store.manager_off() else ""
+
     def text(rules, projects, git, state) -> str:
         shown = fence(state, "note") if box and state else state
-        parts = [first, rules, you, projects, head + shown if state else "", git, mail]
+        parts = [first, off, rules, you, projects, head + shown if state else "", git, mail]
         return "\n\n".join(p for p in parts if p)
 
     return _fit(text, rules_text, projects, git, state), len(unread)
