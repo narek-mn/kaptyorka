@@ -18,6 +18,7 @@ import pwd
 import re
 import secrets
 import socket
+import stat
 import string
 import subprocess
 import sys
@@ -216,61 +217,257 @@ def codex_server(prog: str, env: dict, sock: str, wait: float = 20) -> int:
 
 
 KIMI_BEGIN, KIMI_END = "# kaptyorka start", "# kaptyorka end"
-KIMI_HELPER = "helper.py hook kimi "
+# Kimi Code 2.8.1 config.toml keys that run a program (read in its bundle, research round 7):
+# [[hooks]] (any event), [environments.*] (a "command" or docker/ssh environment a chat runs in)
+# and [hosts.*] (ssh with an identity file and a remote program). Dropped wherever they are.
+KIMI_CODE_KEYS = ("hooks", "environments", "hosts")
+# tui.toml: a status line command runs at every redraw, an editor command at its key
+KIMI_TUI_KEYS = (("status_line", "command"), ("editor", "command"))
+TOML_MAX = 1 << 20
+_TOML_BARE = re.compile(r"[A-Za-z0-9_-]+")
+_TOML_ESC = re.compile(r'\\(?:([btnfr"\\e])|x([0-9A-Fa-f]{2})|u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8}))')
+_TOML_SCALAR = re.compile(r"[A-Za-z0-9_+.:-]+(?: [0-9][0-9:.+Z-]*)?")
 
 
-def kimi_hooks(home: str, block: str) -> bool:
-    """The team hub's [[hooks]] block (BOXCONF/kimi/hooks.toml) in the box's own Kimi config.toml,
-    once, at its end; an old copy of the block taken out first. Kimi Code 2.8.1 reads hooks only
-    from there (2.9 and later run the managed ones of /etc/kimi/code and skip these:
-    policy.toml allow_managed_only). The file stays the box's: Kimi rewrites it at /login and
-    /model, and a chat that takes the block out stops only its own reports. Whether it changed."""
-    if not block.startswith(KIMI_BEGIN) or KIMI_END not in block:
-        return False
-    path = f"{home}/state/kimi/config.toml"
-    try:
-        with open(path, encoding="utf-8") as f:
-            text = f.read()
-    except FileNotFoundError:
-        text = ""
-    except (OSError, UnicodeDecodeError):
-        return False
-    kept, inside = [], False
-    for ln in text.splitlines():
-        if ln.strip() == KIMI_BEGIN or ln.startswith(KIMI_BEGIN + ":"):
-            inside = True
-        elif inside and ln.strip() == KIMI_END:
-            inside = False
-        elif not inside:
-            kept.append(ln)
-    # Kimi may write the file anew (at /login, /model) without the two marker lines: a [[hooks]]
-    # table that runs the box helper is ours wherever it is, so it never runs twice
-    out, table = [], None
-    for ln in kept + ["["]:
-        if ln.startswith("["):
-            if table is not None and not any(KIMI_HELPER in t for t in table):
-                out.extend(table)
-            table = [ln] if ln.strip() == "[[hooks]]" else None
-            if table is None and ln != "[":
-                out.append(ln)
-        elif table is not None:
-            table.append(ln)
+def _escaped(s: str, j: int, start: int) -> bool:
+    """Whether s[j] follows an odd run of backslashes (that began at start or later)."""
+    return (j - start - len(s[start:j].rstrip("\\"))) % 2 == 1
+
+
+def _toml_string(s: str, i: int):
+    """The one-line string at s[i] ("basic" or 'literal'): (its text, decoded, the index after
+    it). ValueError when it is not one."""
+    q = s[i]
+    j = i + 1
+    while True:
+        j = s.find(q, j)
+        if j < 0:
+            raise ValueError
+        if q == "'" or not _escaped(s, j, i + 1):
+            break
+        j += 1
+    raw = s[i + 1:j]
+    if "\n" in raw:
+        raise ValueError
+    if q == '"':
+        if "\\" in _TOML_ESC.sub("", raw):
+            raise ValueError   # an escape TOML does not know
+        raw = _TOML_ESC.sub(lambda m: (dict(b="\b", t="\t", n="\n", f="\f", r="\r", e="\x1b").get(m.group(1), m.group(1))
+                                       if m.group(1) else chr(int(m.group(2) or m.group(3) or m.group(4), 16))), raw)
+    return raw, j + 1
+
+
+def _toml_key(s: str, i: int):
+    """A dotted key at s[i]: (its parts, decoded, the index after it). ValueError if none."""
+    parts = []
+    while True:
+        i = _toml_gap_line(s, i)
+        if i < len(s) and s[i] in "\"'":
+            part, i = _toml_string(s, i)
         else:
-            out.append(ln)
-    while out and not out[-1].strip():
-        out.pop()
-    while out and not out[0].strip():
-        out.pop(0)
-    new = "\n".join(out) + ("\n\n" if out else "") + block.rstrip("\n") + "\n"
-    if new == text:
-        return False
+            m = _TOML_BARE.match(s, i)
+            if not m:
+                raise ValueError
+            part, i = m.group(), m.end()
+        parts.append(part)
+        i = _toml_gap_line(s, i)
+        if not s.startswith(".", i):
+            return tuple(parts), i
+        i += 1
+
+
+def _toml_value(s: str, i: int) -> int:
+    """The index after the TOML value at s[i] (strings, arrays and inline tables over several
+    lines included). ValueError when it is not one."""
+    for q in ('"""', "'''"):
+        if s.startswith(q, i):
+            j = i + 3
+            while True:
+                k = s.find(q, j)
+                if k < 0:
+                    raise ValueError
+                if q == '"""' and _escaped(s, k, i + 3):
+                    j = k + 1
+                    continue
+                k += 3
+                for _ in range(2):   # up to two quotes of the text itself right before the end
+                    k += s.startswith(q[0], k)
+                return k
+    if s.startswith(("\"", "'"), i):
+        return _toml_string(s, i)[1]
+    if s.startswith(("[", "{"), i):
+        close, inline = ("]", False) if s[i] == "[" else ("}", True)
+        i += 1
+        while True:
+            i = _toml_gap(s, i)
+            if s.startswith(close, i):
+                return i + 1
+            if inline:
+                _, i = _toml_key(s, i)
+                if not s.startswith("=", i):
+                    raise ValueError
+                i = _toml_gap(s, i + 1)
+            i = _toml_gap(s, _toml_value(s, i))
+            if s.startswith(",", i):
+                i += 1
+            elif not s.startswith(close, i):
+                raise ValueError
+    m = _TOML_SCALAR.match(s, i)
+    if not m:
+        raise ValueError
+    return m.end()
+
+
+def _toml_gap(s: str, i: int) -> int:
+    """Past spaces, line breaks and comments (inside an array or an inline table)."""
+    while i < len(s):
+        if s[i] in " \t\r\n":
+            i += 1
+        elif s[i] == "#":
+            k = s.find("\n", i)
+            i = len(s) if k < 0 else k
+        else:
+            break
+    return i
+
+
+def _toml_gap_line(s: str, i: int) -> int:
+    while i < len(s) and s[i] in " \t":
+        i += 1
+    return i
+
+
+def toml_drop(text: str, drop) -> Optional[str]:
+    """text without every table and key whose full key path drop(path) is true for (a dropped
+    table goes with all its lines up to the next table header), and without the kaptyorka
+    marker comments; every other line kept as it was. None when text is not TOML this reader can
+    follow (then nothing in it can be trusted to be what it looks like)."""
+    out, table, skip, i, n = [], (), False, 0, len(text)
+    try:
+        while i < n:
+            start = i
+            i = _toml_gap_line(text, i)
+            if text.startswith("[", i):
+                arr = text.startswith("[[", i)
+                table, i = _toml_key(text, i + (2 if arr else 1))
+                if not text.startswith("]]" if arr else "]", i):
+                    raise ValueError
+                i += 2 if arr else 1
+                skip = bool(drop(table))
+                mine = skip
+            elif i < n and text[i] not in "#\r\n":
+                key, i = _toml_key(text, i)
+                if not text.startswith("=", i):
+                    raise ValueError
+                i = _toml_value(text, _toml_gap_line(text, i + 1))
+                mine = skip or bool(drop(table + key))
+            else:
+                mine = skip
+            i = _toml_gap_line(text, i)
+            if text.startswith("#", i):
+                comment = text[i:text.find("\n", i) if "\n" in text[i:] else n].rstrip("\r")
+                mine = mine or comment.startswith(KIMI_BEGIN) or comment == KIMI_END
+                i += len(comment)
+            if text.startswith("\r\n", i):
+                i += 2
+            elif text.startswith("\n", i):
+                i += 1
+            elif i < n:
+                raise ValueError
+            if not mine:
+                out.append(text[start:i])
+    except (ValueError, IndexError):
+        return None
+    return "".join(out)
+
+
+def _read_box_file(path: str) -> Optional[str]:
+    """A box-owned file as text; "" when there is none; None when it is not a plain UTF-8 file
+    of at most TOML_MAX bytes (a link, a fifo, a folder, binary). Never follows a link or waits."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return ""
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        raw = os.read(fd, TOML_MAX + 1)
+        return raw.decode("utf-8") if len(raw) <= TOML_MAX else None
+    except (OSError, UnicodeDecodeError):
+        return None
+    finally:
+        os.close(fd)
+
+
+def _write_box_file(path: str, text: str) -> None:
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     tmp = f"{path}.{os.getpid()}.tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(new)
-    os.replace(tmp, path)
-    return True
+        f.write(text)
+    try:
+        os.replace(tmp, path)
+    except OSError:   # a folder in its place: moved aside (a chat may not keep its settings that way)
+        os.rename(path, f"{path}.{os.getpid()}.moved")
+        os.replace(tmp, path)
+
+
+def _remove_box_file(path: str) -> None:
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    except OSError:
+        os.rename(path, f"{path}.{os.getpid()}.moved")
+
+
+def kimi_hooks(home: str, block: str) -> bool:
+    """The team hub's [[hooks]] block (BOXCONF/kimi/hooks.toml) in the box's own Kimi config.toml,
+    once, at its end, and no other hook. Kimi Code 2.8.1 reads hooks only from there (2.9 and
+    later run the managed ones of /etc/kimi/code and skip these: policy.toml allow_managed_only).
+    The file stays the box's (Kimi rewrites it at /login and /model), so a chat can write a hook
+    of its own there that every later Kimi chat of the box would run (red team round 7,
+    finding 6): at each start every [[hooks]] table, ours too, with or without the markers, and
+    every other key that runs a program (KIMI_CODE_KEYS) is taken out, and the block put back;
+    every other setting stays. A file this reader cannot follow is replaced by the block alone
+    (one line says so). Also: tui.toml loses its command settings (KIMI_TUI_KEYS), and the
+    box's Kimi plugins (whose hooks and MCP servers would run too) are uninstalled. Whether
+    config.toml changed."""
+    if not block.startswith(KIMI_BEGIN) or KIMI_END not in block:
+        return False
+    kimi = f"{home}/state/kimi"
+    path = f"{kimi}/config.toml"
+    text = _read_box_file(path)
+    kept = None if text is None else toml_drop(text, lambda p: p[0] in KIMI_CODE_KEYS)
+    if kept is None:
+        print("box-exec: the box's Kimi config.toml could not be read safely; it now holds only "
+              "kaptyorka's hooks (sign in again with /login if Kimi asks)", file=sys.stderr)
+        kept = ""
+    kept = kept.strip("\r\n")
+    new = kept + ("\n\n" if kept else "") + block.rstrip("\n") + "\n"
+    changed = new != text
+    if changed:
+        _write_box_file(path, new)
+    tui = _read_box_file(f"{kimi}/tui.toml")
+    if tui:
+        tui_new = toml_drop(tui, lambda p: p[:2] in KIMI_TUI_KEYS)
+        if tui_new is None:
+            _remove_box_file(f"{kimi}/tui.toml")   # Kimi writes its default one when there is none
+        elif tui_new != tui:
+            _write_box_file(f"{kimi}/tui.toml", tui_new)
+    elif tui is None:
+        _remove_box_file(f"{kimi}/tui.toml")
+    installed = f"{kimi}/plugins/installed.json"
+    if os.path.lexists(installed):
+        try:
+            none = json.loads(_read_box_file(installed) or "").get("plugins") == []
+        except (ValueError, AttributeError):
+            none = False
+        if not none:
+            _write_box_file(installed, '{"version": 1, "plugins": []}\n')
+    return changed
 
 
 def free_port() -> int:
@@ -416,11 +613,12 @@ def main(argv) -> None:
     if env.get("KAP_CODEX_SOCKET"):
         codex_server(prog, env, env["KAP_CODEX_SOCKET"])
     if tool == "kimi":
-        try:
+        try:   # before Kimi runs, or a hook a chat planted would run (red team round 7, finding 6)
             with open(f"{BOXCONF}/kimi/hooks.toml", encoding="utf-8") as f:
                 kimi_hooks(home, f.read())
-        except OSError:
-            pass
+        except OSError as e:
+            raise SystemExit(f"box-exec: could not set Kimi's settings in the box ({e}); not started. "
+                             "Run the installer's repair.")
     if oc and oc.get("session"):
         write_chat(f"opencode:{oc['session']}", "opencode", pid, os.getcwd())
     if token and argv[0] == "claude":

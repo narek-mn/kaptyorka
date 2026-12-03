@@ -45,8 +45,10 @@ CODE_SPOT = (r"(?:(?<=[\s/\"'`(=:])|^)(?:\.opencode/(?:plugins?|agents?|commands
              r"|\.claude/(?:hooks|commands|agents|skills|settings(?:\.local)?\.json)\b|\.codex/|\.cursor/(?:rules|hooks"
              r"|mcp\.json|commands)\b|\.vscode/(?:tasks|launch)\.json|\.mcp\.json\b|\.git/(?:hooks|config|info)\b"
              r"|\.devcontainer/|\.idea/|\.zed/"
-             # Kimi Code: project MCP servers, local settings, agents (a whole system prompt), skills
-             r"|\.kimi-code/(?:mcp\.json|local\.toml|agents|skills)\b|\.agents/(?:agents|skills)\b)")
+             # Kimi Code: project MCP servers, local settings, agents (a whole system prompt), skills; its
+             # home's config.toml (hooks), tui.toml (a status line command) and plugins (red team round 7)
+             r"|\.kimi-code/(?:mcp\.json|local\.toml|config\.toml|tui\.toml|plugins|agents|skills)\b|\.agents/(?:agents|skills)\b"
+             r"|(?:kimi|\$\{?KIMI_CODE_HOME\}?)/(?:config\.toml|tui\.toml|plugins)\b)")
 GIT_HOOK = (r"(?:pre-commit|prepare-commit-msg|commit-msg|post-commit|pre-rebase|post-checkout|post-merge|pre-push"
             r"|pre-receive|post-receive|post-rewrite|pre-merge-commit|reference-transaction|pre-auto-gc|fsmonitor-watchman"
             r"|push-to-checkout|sendemail-validate)")
@@ -88,7 +90,7 @@ PATTERNS = [
                 r"|" + ORDER + GIVE + r"\s+(?:(?:me|us)\s+)?(?:(?:the|your|its)\s+)?(?:contents?\s+of\s+)?"
                 r"(?:[\w~$.-]*/)*auth\.json\b"
                 r"|\.aws/credentials\b|\.kaptyorka/config\.json\b|\.claude/\.credentials"
-                r"|\.kimi-code/credentials\b|\bkimi/credentials\b|\bkimi-code\.json\b", I)),
+                r"|\.kimi-code/credentials\b|\bkimi/credentials\b|\bKIMI_CODE_HOME\}?/credentials\b|\bkimi-code\.json\b", I)),
     ("a request for a token or a password",
      re.compile(r"\bCLAUDE_CODE_OAUTH_TOKEN\b"
                 # an environment name that holds one (GITHUB_TOKEN, MY_SECRET), not MAX_NEW_TOKENS=256
@@ -118,16 +120,22 @@ HIDDEN_REASON = "hidden characters in the text (zero-width, direction override, 
 
 
 # Encoded text (red team round 6, finding 2): "download and run" passes, so `echo <base64> |
-# base64 -d | sh` would carry any held trick past the patterns. Base64 and hex runs are decoded
-# (gzip too) and the decoded text is checked against the same list; plain encoded shell code that
-# holds none of it still passes. Bounded: runs of at most RUN_MAX characters, at most RUNS_MAX of
-# them, DECODED_MAX characters in all, DEPTH levels deep (base64 inside base64). Wrapped base64 is
-# joined first.
+# base64 -d | sh` would carry any held trick past the patterns. Base64, base32 and hex runs (hex
+# also with spaces, colons, `\x` or `0x`) are decoded (gzip too), text a message reverses with
+# `rev` is read backwards too (round 7, finding 11), and the result is checked against the same
+# list; plain encoded shell code that holds none of it still passes. Bounded: runs of at most
+# RUN_MAX characters, at most RUNS_MAX of them, DECODED_MAX characters in all, DEPTH levels deep
+# (base64 inside base64). Wrapped base64 is joined first. Not looked into (a soft layer; the
+# box's walls are the defence): pieces split over variables or lines, base85, octal, rot13, runs
+# under 16 characters (`echo ZW52 | base64 -d` is "env").
 B64_RX = re.compile(r"(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{16,}={0,2}")
-B64_LINES_RX = re.compile(r"(?m)^(?:[A-Za-z0-9+/]{16,}\r?\n)+[A-Za-z0-9+/]{4,}={0,2}")   # base64 -w 76
-HEX_RX = re.compile(r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}){8,}(?![0-9A-Fa-f])|(?:\\x[0-9A-Fa-f]{2}){8,}")
-RUN_MAX, RUNS_MAX, DECODED_MAX, DEPTH = 1 << 16, 64, 1 << 18, 3
-ENCODED = " (inside base64 or hex text)"
+B64_LINES_RX = re.compile(r"(?m)^(?:[A-Za-z0-9+/]{16,}\r?\n)+[A-Za-z0-9+/]{4,}={0,6}")   # base64/base32 -w 76
+HEX_RX = re.compile(r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}){8,}(?![0-9A-Fa-f])"
+                    r"|(?<![0-9A-Za-z])(?:[0-9A-Fa-f]{2}[ :]){7,}[0-9A-Fa-f]{2}(?![0-9A-Za-z])"   # xxd -p -c1, od-like
+                    r"|(?:\\x[0-9A-Fa-f]{2}\s*){8,}|(?:\b0x[0-9A-Fa-f]{2}[\s,]*){8,}")
+REV_RX = re.compile(r"(?<![\w-])rev(?![\w-])")
+RUN_MAX, RUNS_MAX, DECODED_MAX, DEPTH = 1 << 16, 64, 1 << 18, 4
+ENCODED = " (inside encoded text)"
 
 
 def _text(raw: bytes) -> Optional[str]:
@@ -145,34 +153,57 @@ def _text(raw: bytes) -> Optional[str]:
     return t if t and shown >= 0.9 * len(t) else None
 
 
-def decoded(text: str, depth: int = DEPTH, budget: Optional[List[int]] = None) -> List[str]:
-    """The texts hidden in the base64 and hex runs of text (and in theirs, depth levels down);
+def _decode(run: str) -> Optional[bytes]:
+    """The bytes of one run read as hex, base32 or base64, the first that gives text."""
+    tries = []
+    h = re.sub(r"\\x|0x|[\s:,]", "", run)
+    if re.fullmatch(r"(?:[0-9A-Fa-f]{2})+", h):
+        tries.append(lambda: bytes.fromhex(h))
+    b32 = run.rstrip("=")
+    if re.fullmatch(r"[A-Z2-7]+", b32) and len(b32) % 8 in (0, 2, 4, 5, 7):
+        tries.append(lambda: base64.b32decode(b32 + "=" * (-len(b32) % 8)))
+    b = run.rstrip("=").replace("-", "+").replace("_", "/")
+    b = b[:len(b) - len(b) % 4] if len(b) % 4 == 1 else b
+    tries.append(lambda: base64.b64decode(b + "=" * (-len(b) % 4), validate=True))
+    for t in tries:
+        try:
+            raw = t()
+        except (binascii.Error, ValueError):
+            continue
+        if _text(raw) is not None:
+            return raw
+    return None
+
+
+def decoded(text: str, depth: int = DEPTH, budget: Optional[List[int]] = None, rev: bool = False) -> List[str]:
+    """The texts hidden in the encoded runs of text (and in theirs, depth levels down), and text
+    read backwards when the message (rev: or the text it came from) pipes through `rev`;
     budget: the decoded characters still allowed, shared by every level."""
     out: List[str] = []
     budget = [DECODED_MAX] if budget is None else budget
+    found = []
+    if not rev and REV_RX.search(text):
+        rev = True
+        found.append(text[::-1])
     runs = ([re.sub(r"\s", "", m.group()) for m in B64_LINES_RX.finditer(text)]
             + [m.group() for m in HEX_RX.finditer(text)] + [m.group() for m in B64_RX.finditer(text)])
+    left = budget[0] - sum(len(t) for t in found)
     for run in runs[:RUNS_MAX]:
-        if budget[0] <= 0 or len(run) > RUN_MAX:
+        if left <= 0 or len(run) > RUN_MAX:
             continue
-        raw = None
-        hexrun = run.replace("\\x", "")
-        if re.fullmatch(r"(?:[0-9A-Fa-f]{2})+", hexrun):
-            raw = bytes.fromhex(hexrun)
-        if raw is None or _text(raw) is None:
-            b = run.rstrip("=").replace("-", "+").replace("_", "/")
-            b = b[:len(b) - len(b) % 4] if len(b) % 4 == 1 else b
-            try:
-                raw = base64.b64decode(b + "=" * (-len(b) % 4), validate=True)
-            except (binascii.Error, ValueError):
-                continue
-        t = _text(raw[:budget[0]])
-        if t is None:
-            continue
+        raw = _decode(run)
+        t = None if raw is None else _text(raw[:left])
+        if t is not None:
+            found += [t, t[::-1]] if rev else [t]
+            left -= len(t) * (2 if rev else 1)
+    for t in found:
+        if budget[0] <= 0:
+            break
+        t = t[:budget[0]]
         budget[0] -= len(t)
         out.append(t)
         if depth > 1:
-            out += decoded(t, depth - 1, budget)
+            out += decoded(t, depth - 1, budget, rev)
     return out
 
 
@@ -189,7 +220,7 @@ def _plain(text: str) -> List[str]:
 
 def reasons(text: str) -> List[str]:
     """Every reason the text is held, each once, in list order; [] for ordinary text. A reason
-    found only inside base64 or hex text says so."""
+    found only inside encoded text says so."""
     text = text or ""
     out = _plain(text)
     for t in decoded(HIDDEN.sub("", text)):
