@@ -323,6 +323,24 @@ def test_projects_for_member(hub):
     assert run(call(ann, a_id, "projects")) == []
 
 
+def test_a_refusal_whose_body_the_reset_cut_off_keeps_its_status(monkeypatch):
+    """The hub refuses before it reads the request body; a body that arrives after it closed makes
+    the kernel reset the connection while the client reads the refusal (macOS CI): still a 403."""
+    import email.message
+    import io
+    import urllib.error
+
+    class Cut(io.RawIOBase):
+        def read(self, n=-1):
+            raise ConnectionResetError(54, "Connection reset by peer")
+
+    def refused(req, timeout, pins):
+        raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", email.message.Message(), Cut())
+
+    monkeypatch.setattr(http, "_open", refused)
+    assert http.request("POST", "http://127.0.0.1:9/api/projects", "t", {"name": "x"}) == (403, None)
+
+
 def test_unregistered_folder_notes_not_merged(hub):
     pa, ta = person(hub.store, "ann")
     _, tb = person(hub.store, "ben")

@@ -141,6 +141,16 @@ def plan(tool: str, args, env, home: str, box: str, token: str, pid: int = 0, oc
         env.update(KIMI_CODE_HOME=f"{home}/state/kimi", KIMI_CODE_NO_AUTO_UPDATE="1", KIMI_DISABLE_TELEMETRY="1",
                    KIMI_CODE_REGION_MARKER="off")
         env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1,localhost,::1"
+        if MAC:
+            # No file watching on macOS (Kimi's own switch, above its config.toml [watch] enabled).
+            # Node watches a folder there through FSEvents only (libuv kqueue.c: no kqueue fallback
+            # for a folder), and the box profile denies the com.apple.FSEvents service, so the
+            # stream never starts and libuv reports it as EMFILE (fsevents.c), which Kimi 2.8.1
+            # does not catch: `kimi -p` died at once in the Mac box CI. The service stays denied:
+            # fseventsd is a system-wide feed of file changes, and the box may already read every
+            # path's metadata, so no check of the box's rights would keep the person's own file
+            # activity out of it. Kimi only loses live reload of config and workspace files.
+            env["KIMI_CODE_WATCH"] = "0"
         prog = f"{TOOLS_BIN}/kimi"
         argv = [prog, *args]
     elif tool == "git":

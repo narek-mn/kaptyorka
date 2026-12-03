@@ -125,6 +125,8 @@ def test_box_profile_has_no_clipboard_screen_or_apple_events_and_only_same_sandb
     for n in ("com.apple.pasteboard.1", "com.apple.windowserver.active", "com.apple.coreservices.appleevents"):
         assert f'"{n}"' in deny
         assert f'"{n}"' not in next(ln for ln in rules(p) if ln.startswith("(allow mach-lookup"))
+    # no system-wide file change feed either (box-exec turns Kimi's watching off instead)
+    assert "FSEvents" not in p and "fsevents" not in p
     assert "(allow process-info* (target same-sandbox))" in p and "(allow signal (target same-sandbox))" in p
     assert "(allow process-info*)" not in p and "(allow signal)" not in p
 

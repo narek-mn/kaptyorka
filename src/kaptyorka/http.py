@@ -101,7 +101,14 @@ def request(method: str, url: str, token: str, body: "dict | None" = None,
         with _open(req, timeout, pins) as r:
             return r.status, _decode(r.read(), r.headers.get("Content-Type", ""))
     except urllib.error.HTTPError as e:
-        return e.code, _decode(e.read(), e.headers.get("Content-Type", ""))
+        # A refusal sent before the hub read the request body (admin_only): the hub closes, and a
+        # body that arrives after that makes the kernel reset the connection (http.client sends the
+        # body in its own send; seen on macOS CI). The status line is already here; keep it.
+        try:
+            raw = e.read()
+        except (OSError, http.client.HTTPException):
+            raw = b""
+        return e.code, _decode(raw, e.headers.get("Content-Type", ""))
     except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
         raise _unreachable(url, e) from None
 

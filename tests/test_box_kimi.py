@@ -161,6 +161,14 @@ def test_box_exec_runs_kimi_with_its_own_home_no_updates_and_never_a_trusted_fol
     assert env["KIMI_DISABLE_TELEMETRY"] == "1" and env["KAP_CHAT_PID"] == "4242"
     assert "KIMI_CODE_TRUST_WORKSPACE" not in env
     assert env["NO_PROXY"] == "127.0.0.1,localhost,::1"
+    assert "KIMI_CODE_WATCH" not in env   # Linux keeps Kimi's file watching
+
+
+def test_box_exec_turns_kimi_s_file_watching_off_on_macos(monkeypatch):
+    """The Mac box denies FSEvents, and a refused stream crashed Kimi 2.8.1 (EMFILE)."""
+    monkeypatch.setattr(bx, "MAC", True)
+    _, _, env = bx.plan("kimi", ["-p", "hi"], {"KIMI_CODE_WATCH": "1"}, HOME, "alice", "", 4242)
+    assert env["KIMI_CODE_WATCH"] == "0"
 
 
 def test_box_exec_keeps_one_hooks_block_at_the_end_of_kimi_s_config(tmp_path):
