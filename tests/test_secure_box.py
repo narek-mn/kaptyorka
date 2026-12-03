@@ -1293,6 +1293,54 @@ def test_hubchat_and_enter_errors_are_one_safe_line(monkeypatch, capsys):
     assert _terminal_safe(err) and err.count("\n") == 1
 
 
+def _hubchat_here(monkeypatch, cwd, tty, answer="y"):
+    got = []
+    monkeypatch.setattr(hc.kr, "caller_person", lambda: "alice")
+    monkeypatch.setattr(hc.kr, "old_login_hint", lambda p: [])
+    monkeypatch.setattr(hc.kc, "unfinished_install", lambda: "")
+    monkeypatch.setattr(hc.kap_update, "lock_shared", lambda: None)
+    monkeypatch.setattr(hc.os, "getcwd", lambda: cwd)
+    monkeypatch.setattr(hc.os.path, "realpath", lambda p: p)
+    monkeypatch.setattr(hc.sys.stdin, "isatty", lambda: tty)
+    monkeypatch.setattr("builtins.input", lambda q: got.append(("asked", q)) or answer)
+    monkeypatch.setattr(hc, "add_folder", lambda person, path, *a: got.append(("add", path)))
+    monkeypatch.setattr(hc, "remove", lambda person, target: got.append(("remove", target)))
+    return got
+
+
+def test_hubchat_add_with_no_folder_asks_for_the_current_one(monkeypatch, capsys):
+    got = _hubchat_here(monkeypatch, "/home/alice/work/webapp", tty=True)
+    assert hc.main(["add"]) == 0
+    assert got == [("asked", "Make this folder a team folder? /home/alice/work/webapp [y/N] "), ("add", ".")]
+    got = _hubchat_here(monkeypatch, "/home/alice/work/webapp", tty=True, answer="")
+    assert hc.main(["add"]) == 2 and len(got) == 1 and "nothing was changed" in capsys.readouterr().err
+    # no terminal (a script, an agent): never a silent move of the folder it happens to be in
+    got = _hubchat_here(monkeypatch, "/home/alice/work/webapp", tty=False)
+    assert hc.main(["add"]) == 2 and got == []
+    assert "hubchat add ." in capsys.readouterr().err
+    got = _hubchat_here(monkeypatch, kc.VIEW + "/alice/webapp", tty=True)
+    assert hc.main(["add"]) == 2 and got == []
+    assert "already a team folder (webapp)" in capsys.readouterr().err
+    got = _hubchat_here(monkeypatch, "/home/alice", tty=False)
+    assert hc.main(["add", "."]) == 0 and got == [("add", ".")]   # the old forms ask nothing new
+
+
+def test_hubchat_remove_with_no_folder_takes_the_team_folder_you_are_in(monkeypatch, capsys):
+    got = _hubchat_here(monkeypatch, kc.VIEW + "/alice/webapp/src", tty=True)
+    assert hc.main(["remove"]) == 0
+    assert got == [("asked", "Make the team folder webapp personal again? [y/N] "), ("remove", "webapp")]
+    got = _hubchat_here(monkeypatch, "/home/alice/notes", tty=True)
+    assert hc.main(["remove"]) == 2 and got == []   # not in a team folder: never a guess
+    assert "not a team folder" in capsys.readouterr().err
+    got = _hubchat_here(monkeypatch, kc.VIEW + "/alice/webapp", tty=False)
+    assert hc.main(["remove"]) == 2 and got == []
+    assert hc.main(["remove", "webapp"]) == 0 and got == [("remove", "webapp")]
+
+
+def test_hubchat_help_names_repair_and_remove_all():
+    assert f"sudo {kc.INSTALLER} repair" in hc.USAGE and f"sudo {kc.INSTALLER} remove" in hc.USAGE
+
+
 def test_wallcheck_fail_prints_one_safe_line_and_the_fixed_next_step(capsys):
     with pytest.raises(SystemExit):
         wc.fail("W1", "/x\x1b[2J\nwallcheck ok: 15 walls")

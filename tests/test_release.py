@@ -188,6 +188,29 @@ def test_prepare_signs_only_an_installer_byte_for_byte_ci_s(keys, tmp_path):
         assert r.returncode == 2 and not (tmp_path / "out3").exists(), r.stderr
 
 
+def test_prepare_with_only_ci_s_file_takes_the_checkout_s_version_the_usual_key_and_folder(keys, tmp_path):
+    pkg = tree_copy(tmp_path, keys["good"] + ".pub", "7.0.1")
+    tool = str(pkg / "secure" / "kap_release.py")
+    ci = tmp_path / "ci.pyz"
+    subprocess.run([sys.executable, "-I", str(pkg / "secure" / "kap_installer.py"), "build", str(ci)], check=True,
+                   capture_output=True, timeout=60)
+    home = tmp_path / "home"
+    (home / ".ssh").mkdir(parents=True)
+    for ext in ("", ".pub"):
+        shutil.copy(keys["good"] + ext, home / ".ssh" / ("kaptyorka-release" + ext))
+    env = {**os.environ, "HOME": str(home)}
+    r = subprocess.run([sys.executable, "-I", tool, "prepare", "--ci", str(ci)], cwd=tmp_path, env=env,
+                       capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert sorted(os.listdir(tmp_path / "release-7.0.1")) == sorted(rel.FILES)
+    r = subprocess.run([sys.executable, "-I", tool, "verify"], cwd=tmp_path, env=env, capture_output=True, timeout=60)
+    assert r.returncode == 0
+    # without CI's file nothing is signed: that check never gets a default
+    r = subprocess.run([sys.executable, "-I", tool, "prepare"], cwd=tmp_path, env=env, capture_output=True,
+                       text=True, timeout=60)
+    assert r.returncode == 2 and "--ci CI-INSTALLER" in r.stderr
+
+
 def test_prepare_refuses_while_the_key_is_the_placeholder(tmp_path):
     pkg = tree_copy(tmp_path)
     src = pkg / "secure" / "kap_release.py"

@@ -85,7 +85,8 @@ def test_start_makes_admin_device_once_and_joins_this_machine(home, capsys, monk
     assert admin != shared
     page = f"open the page: http://10.0.0.5:9999/#t={admin}  (keep this link private: it signs you in)"
     assert outs[0] == ["hub running: http://10.0.0.5:9999", page,
-                       "invite a teammate: kaptyorka invite <name>", cli.MANAGER_NOTE]
+                       "invite a teammate: kaptyorka invite <name>",
+                       "set up the agent tools on this machine too: kaptyorka join", cli.MANAGER_NOTE]
     assert outs[1] == ["hub started: http://10.0.0.5:9999", page]
     assert shared not in "\n".join(outs[0])
     for f in ("hub-token", "admin-token"):
@@ -505,7 +506,7 @@ def test_start_again_uses_saved_port_and_host(home, capsys, monkeypatch):
         with pytest.raises(SystemExit):
             run_cli(["start", "--new-hub", *args])
     out = capsys.readouterr().out.splitlines()
-    assert out[0] == "hub running: http://10.0.0.5:9999" and out[4] == "hub started: http://10.0.0.5:9999"
+    assert out[0] == "hub running: http://10.0.0.5:9999" and out[5] == "hub started: http://10.0.0.5:9999"
     assert seen[0] == seen[1] and seen[1][-2:] == ["--port", "9999"]
 
 

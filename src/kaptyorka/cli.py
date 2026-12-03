@@ -114,6 +114,7 @@ def _serve(args) -> int:
         print(f"hub running: {url}")
         print(PAGE_LINK.format(url=url, token=admin))
         print("invite a teammate: kaptyorka invite <name>")
+        print("set up the agent tools on this machine too: kaptyorka join")
         if not getattr(args, "no_manager", False):
             print(MANAGER_NOTE)
     else:
@@ -1241,6 +1242,15 @@ def _fleet_add(args) -> int:
     from kaptyorka import fleet
 
     cfg = paths.load_config()
+    if not args.person:  # your own machines: the person this machine is signed in as
+        me = _admin_call("GET", "/api/me")
+        if me is None:
+            return 1
+        args.person = me[1].get("person") if me[0] == 200 and isinstance(me[1], dict) else ""
+        if not args.person:
+            print("cannot tell who you are on the hub: add --person NAME", file=sys.stderr)
+            return 1
+        print(f"these machines become {args.person}'s (--person NAME for someone else's)")
 
     def invite(person: str) -> str:
         got = _admin_call("POST", "/api/invites", {"person": person})
@@ -1552,10 +1562,11 @@ def entry() -> None:
     tl.add_argument("--port", type=int, help="the https port for `on` (default: the hub's port + 1)")
     tl.set_defaults(run=_tls)
     fl = sub.add_parser("fleet", help="set up other machines over ssh, or list the team's machines")
-    fs = fl.add_subparsers(dest="fleet_cmd", required=True, metavar="{add,list,rollout}")
+    fl.set_defaults(run=_fleet_list)  # `kaptyorka fleet` alone lists the machines
+    fs = fl.add_subparsers(dest="fleet_cmd", metavar="{add,list,rollout}")
     fa = fs.add_parser("add", help="install kaptyorka on other machines over ssh and join them as a person's")
     fa.add_argument("targets", nargs="+", metavar="user@host")
-    fa.add_argument("--person", required=True, help="the person these machines belong to")
+    fa.add_argument("--person", help="the person these machines belong to (default: you)")
     fa.add_argument("--key-from", help="file with one NAME=value line, sent to the bridge's environment")
     fa.set_defaults(run=_fleet_add)
     fs.add_parser("list", help="list the team's machines and who owns them").set_defaults(run=_fleet_list)

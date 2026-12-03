@@ -18,12 +18,13 @@ once, on the owner's computer, from a checkout:
 
 Release side (the release script, after CI built the tag's installer), from a checkout AT THE TAG:
 
-  kap_release.py prepare VERSION --ci CI-INSTALLER --key PRIVATE-KEY --out DIR
+  kap_release.py prepare --ci CI-INSTALLER [VERSION] [--key PRIVATE-KEY] [--out DIR]
+      (defaults: this checkout's version, ~/.ssh/kaptyorka-release, release-VERSION)
       builds the installer here, refuses unless it is byte for byte CI's, writes DIR/release.manifest
       and lets ssh-keygen ask the passphrase at the terminal (never -P, an environment variable or
       a file), then checks the signature against RELEASE_KEY
-  kap_release.py verify DIR [--key-file PUB]       the three files of DIR, as a laptop checks them
-  kap_release.py publish DIR SSH-DESTINATION       copies them to the hub over ssh (the hub has no
+  kap_release.py verify [DIR] [--key-file PUB]     the three files of DIR, as a laptop checks them
+  kap_release.py publish [DIR] SSH-DESTINATION     copies them to the hub over ssh (the hub has no
       upload route): into ~/.kaptyorka/releases/VERSION/, then switches releases/current to it
 """
 import hashlib
@@ -50,6 +51,7 @@ MAX_MANIFEST = 1024
 MAX_SIGNATURE = 4096
 MAX_INSTALLER = 32 << 20
 KEYGEN = "/usr/bin/ssh-keygen"
+DEFAULT_KEY = os.path.expanduser("~/.ssh/kaptyorka-release")   # prepare's --key when none is given
 NOBODY = 65534        # the user root's ssh-keygen runs as (nobody, nogroup on Debian and Ubuntu)
 CLEAN_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
 
@@ -291,13 +293,15 @@ def main(argv) -> int:
     try:
         if pos[:1] == ["set-key"] and len(pos) == 2:
             return set_key(pos[1])
-        if pos[:1] == ["prepare"] and len(pos) == 2 and all(opts.get(k) for k in ("--ci", "--key", "--out")):
-            return prepare(pos[1], opts["--ci"], opts["--key"], opts["--out"])
-        if pos[:1] == ["verify"] and len(pos) == 2:
+        if pos[:1] == ["prepare"] and len(pos) <= 2 and opts.get("--ci"):
+            ver = pos[1] if len(pos) == 2 else _installer_module().version()   # prepare checks it anyway
+            return prepare(ver, opts["--ci"], opts.get("--key") or DEFAULT_KEY, opts.get("--out") or f"release-{ver}")
+        if pos[:1] == ["verify"] and len(pos) <= 2:
             key = parse_key(open(opts["--key-file"]).read()) if opts.get("--key-file") else code_key()
-            return verify_dir(pos[1], key)
-        if pos[:1] == ["publish"] and len(pos) == 3:
-            return publish(pos[1], pos[2], opts.get("--folder") or ".kaptyorka/releases")
+            return verify_dir(pos[1] if len(pos) == 2 else f"release-{_installer_module().version()}", key)
+        if pos[:1] == ["publish"] and len(pos) in (2, 3):   # with no DIR: prepare's own default
+            d = pos[1] if len(pos) == 3 else f"release-{_installer_module().version()}"
+            return publish(d, pos[-1], opts.get("--folder") or ".kaptyorka/releases")
     except (OSError, Bad) as e:
         print(f"kap_release: {e}", file=sys.stderr)
         return 2

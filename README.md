@@ -43,6 +43,46 @@ flowchart LR
 - The **bridge** on each machine reports which sessions are running and pushes new messages into them. Cursor and Kimi have no push door, so they read messages at the next turn.
 - The hub also serves a live web page for people.
 
+## Everyday use
+
+The short paths. Every detail is further down.
+
+**The admin, on the server that runs the hub:**
+
+```bash
+pipx install kaptyorka
+kaptyorka start --new-hub          # the first time only; later: kaptyorka start
+kaptyorka join                     # the agent tools on this machine too
+kaptyorka invite alice             # a link for a teammate's machine
+kaptyorka status                   # hub, bridge and manager
+kaptyorka fleet                    # the team's machines
+```
+
+For teammates' own laptops: `kaptyorka tls on` once, then `kaptyorka invite alice --personal`. Your other machines over ssh: `kaptyorka fleet add you@box-1` (they become yours; `--person` for someone else's). The manager: `kaptyorka start --no-manager` or `--manager`. Signing a laptop release: see "Development".
+
+**A team machine (a server that only runs team work):**
+
+```bash
+pipx install kaptyorka
+kaptyorka join '<link from the admin>'
+kaptyorka update                   # by hand; it also updates itself
+kaptyorka leave                    # off the team; kaptyorka remove takes it all away
+```
+
+**A teammate's own laptop (the locked box):**
+
+```bash
+# once: the five install lines in "Personal laptop" below, with your --personal link
+cd ~/work/webapp && hubchat add    # make this folder a team folder (it asks first)
+claude                             # or codex, opencode, cursor-agent, kimi: they run in the box
+hubchat list                       # your team folders, sign-ins and the self-check
+hubchat update-tools               # newer AI tools in the box (a daily timer does it too)
+hubchat remove                     # in a team folder: make it personal again
+sudo /usr/local/libexec/kaptyorka/installer remove   # remove it all
+```
+
+Sign-ins: Claude gets its token during the install (a new one: `hubchat token-rotate`); Codex, OpenCode and Cursor show their own sign-in the first time, Kimi with `/login`.
+
 ## Quick start
 
 On the machine that stays on (the hub):
@@ -145,6 +185,7 @@ It keeps a copy of itself in `/usr/local/libexec/kaptyorka/installer`, so you ne
 
 ```bash
 hubchat add ~/work/webapp                            # moves it; ~/work/webapp stays as a shortcut
+cd ~/work/webapp && hubchat add                      # the same, for the folder you are in (it asks first)
 cd ~/work && hubchat add https://github.com/org/repo.git  # or get a repository as a new team folder here
 ```
 
@@ -154,7 +195,7 @@ cd ~/work && hubchat add https://github.com/org/repo.git  # or get a repository 
 
 **7. See what you share:** `hubchat list` shows every team folder, its shortcut, the running chats, the box's sign-ins and SSH key, and runs the self-check.
 
-**8. Make a folder personal again:** `hubchat remove webapp`. It goes back to where its shortcut was, and team chats cannot reach it any more.
+**8. Make a folder personal again:** `hubchat remove webapp` (or `hubchat remove` inside it; it asks first). It goes back to where its shortcut was, and team chats cannot reach it any more.
 
 If a team chat does not start and says a wall is missing, restart the computer and try again; if it stays, send the lines it printed to your team admin. Rarely: if you think a team chat leaked the box's Claude token, run `hubchat token-rotate` and paste a new token from `claude setup-token`.
 
@@ -802,7 +843,7 @@ kaptyorka fleet add alice@box-1 --person alice --key-from key.env
 kaptyorka fleet list
 ```
 
-`fleet add` installs kaptyorka on each target and joins it as that person, with an invite made for the job. `--key-from` is a file with one `NAME=value` line, for example an API key. It goes only to the bridge service's environment on the target (the unit file is mode 0600). `fleet list` shows the machines, who owns them and their version; run as a member, it lists only your own accounts and the team machines you may use. A re-join keeps that key. To replace it, run `fleet add` again with a new `--key-from`; to clear it, run `kaptyorka remove` on that machine, then `join` again.
+`fleet add` installs kaptyorka on each target and joins it as that person, with an invite made for the job. Without `--person` the machines become yours (the person this machine is signed in as), and it says so first. `--key-from` is a file with one `NAME=value` line, for example an API key. It goes only to the bridge service's environment on the target (the unit file is mode 0600). `fleet list` shows the machines, who owns them and their version; run as a member, it lists only your own accounts and the team machines you may use. A re-join keeps that key. To replace it, run `fleet add` again with a new `--key-from`; to clear it, run `kaptyorka remove` on that machine, then `join` again.
 
 `kaptyorka login-copy alice@box-1` copies your logins of Claude Code, Codex and OpenCode from this machine to the same user on that machine, over ssh, so the tools there are logged in as you without a browser. It copies every tool that is logged in here and prints one line per tool: logged in there, already logged in there (skipped), not installed there, or why it failed; `--tool claude`, `--tool codex` or `--tool opencode` copies one. Only the login moves (Claude Code's `.credentials.json`, Codex's `auth.json` in `$CODEX_HOME`, OpenCode 1's `auth.json` in `$XDG_DATA_HOME/opencode`, OpenCode 2's credentials through `opencode auth export` here and `opencode auth import` there, each with a private OpenCode server that stops with the command), never settings, history or sessions. The login goes straight from this machine to that one, never through the hub, and is saved there readable only by that user. It refuses a tool that is already logged in there (`--force` replaces that login) and checks the login there afterwards. Use it only for machines and accounts that are yours. Limits: both machines must be Linux (a Mac keeps the Claude login in its keychain). Codex set to keep its login in the system keyring (`cli_auth_credentials_store`) has no file to copy. OpenCode copies only between the same major version (1 keeps a file, 2 a database); with `--force`, OpenCode 2 adds this machine's credentials and keeps the ones already there. Both machines then share one login: when the tool renews it on one machine, the other may be logged out and need its own login again.
 
@@ -904,8 +945,8 @@ Everything is in `~/.kaptyorka`:
 | `kaptyorka page` | Open your own page on the hub in a browser and print its private link (keep it to yourself: it signs you in). With sign-in with GitLab on, a member's machine says to open the hub and sign in with GitLab |
 | `kaptyorka rules push [--force] <dir>` | Admin: upload the team rules folder (`RULES.md` and `skills/*.md`); stops if the hub has rule lines not in `RULES.md`, unless `--force` |
 | `kaptyorka doctor` | Check this machine's setup; `--fix` repairs what it can |
-| `kaptyorka fleet add <user@host>...` | Admin: set up machines over ssh (`--person <name>`, `--key-from <file>`) |
-| `kaptyorka fleet list` | Admin: list machines |
+| `kaptyorka fleet add <user@host>...` | Admin: set up machines over ssh, as your own (`--person <name>` for someone else's, `--key-from <file>`) |
+| `kaptyorka fleet list` | Admin: list machines (`kaptyorka fleet` alone does the same) |
 | `kaptyorka tls [status\|on\|only\|off\|rotate\|ca]` | On the hub machine: encrypted connections (optional); see "Encrypted connections" |
 | `kaptyorka fleet rollout [status\|go\|hold]` | Admin: the staged update after the hub's own; go updates the rest now, hold keeps them back |
 | `kaptyorka login-copy <user@host>` | Copy your Claude Code, Codex and OpenCode logins to another machine of yours over ssh (`--tool` picks one, `--force` replaces one already there) |
@@ -969,7 +1010,7 @@ The manager's judgment has its own evaluation: `python tests/eval_manager.py --o
 
 The secure box has container tests: `python -m pytest -m slow tests/test_secure_container_slow.py` (about 20 minutes, needs docker and gcc; `-k slice2` runs one). Each `tests/secure/sliceN.sh` builds a throw-away container with systemd from `tests/secure/Dockerfile`, installs this checkout's code in it and checks it row by row: the relay with its real units (slice 1), the box walls, launcher and installer (slice 2), a box chat on a real hub (slice 3), the four tools in the box (slice 5), signed installs and updates (slice 6: the README's install lines, then good and bad releases from the hub, with a throw-away key made in the test). The table lands in `tests/secure/sliceN-results.tsv`; a failure lists its FAIL rows. `pytest -m slow tests` skips them. Run them one at a time, before a release that touches the secure box, never next to the soak, the eval or the slow suite.
 
-Personal-laptop releases are signed with one ed25519 key (`ssh-keygen -Y sign`, namespace `kaptyorka-release`), and only the owner holds it, under a passphrase. Once, before the first signed release: make the key (`ssh-keygen -t ed25519 -C kaptyorka-release -f ~/.ssh/kaptyorka-release`), run `python3 -I src/kaptyorka/secure/kap_release.py set-key ~/.ssh/kaptyorka-release.pub` (it writes the key into `kap_release.py` and into the `KEY=` line of the install steps above) and commit; keep one offline backup of the private key. Until then the key is a placeholder: installs work, but laptops do not update themselves. For each release, after CI has built the tag's installer, from a checkout at the tag: `kap_release.py prepare <version> --ci <CI's kaptyorka-secure-setup.pyz> --key ~/.ssh/kaptyorka-release --out <dir>` builds the installer again, refuses unless it is CI's byte for byte, and signs the manifest (`ssh-keygen` asks the passphrase at the terminal; it is never passed any other way); `kap_release.py publish <dir> <user@hub-host>` copies the three files over ssh into the hub's `~/.kaptyorka/releases/<version>/` and points `releases/current` at them. The hub has no upload route; it only serves that folder.
+Personal-laptop releases are signed with one ed25519 key (`ssh-keygen -Y sign`, namespace `kaptyorka-release`), and only the owner holds it, under a passphrase. Once, before the first signed release: make the key (`ssh-keygen -t ed25519 -C kaptyorka-release -f ~/.ssh/kaptyorka-release`), run `python3 -I src/kaptyorka/secure/kap_release.py set-key ~/.ssh/kaptyorka-release.pub` (it writes the key into `kap_release.py` and into the `KEY=` line of the install steps above) and commit; keep one offline backup of the private key. Until then the key is a placeholder: installs work, but laptops do not update themselves. For each release, after CI has built the tag's installer, from a checkout at the tag: `kap_release.py prepare --ci <CI's kaptyorka-secure-setup.pyz>` (the version defaults to the checkout's, `--key` to `~/.ssh/kaptyorka-release`, `--out` to `release-<version>`) builds the installer again, refuses unless it is CI's byte for byte, and signs the manifest (`ssh-keygen` asks the passphrase at the terminal; it is never passed any other way); `kap_release.py publish <user@hub-host>` (or `publish <dir> <user@hub-host>`) copies the three files over ssh into the hub's `~/.kaptyorka/releases/<version>/` and points `releases/current` at them. The hub has no upload route; it only serves that folder.
 
 ## License
 

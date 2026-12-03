@@ -474,6 +474,8 @@ def main(argv) -> int:
                 raise Refuse(f"unknown option {kc.shown(a)}. Usage: {SHORT.get(cmd, 'hubchat help')}")
             else:
                 pos.append(a)
+        if cmd in ("add", "remove") and not pos:
+            pos = [hc.here(cmd, person, km.team_folder)]
         if cmd == "add" and len(pos) == 1:
             if kc.looks_like_url(pos[0]):
                 add_git(person, pos[0], opts["--name"])

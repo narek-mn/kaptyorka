@@ -3,14 +3,15 @@
 through the sudo rule (/usr/local/bin/hubchat is one line: exec sudo -n ... "$@"). It never talks
 to the hub; a folder becomes a team folder only by being moved here by the person's own command.
 
-  hubchat add <folder> [--name NAME] [--separate] [--yes] [--force]
-      Move a folder of yours into the team area and leave a shortcut (a symlink) where it was.
+  hubchat add [folder] [--name NAME] [--separate] [--yes] [--force]
+      Move a folder of yours (default: the current one, asked first) into the team area and leave
+      a shortcut (a symlink) where it was.
       A file that holds a key or token, or that is also elsewhere on your disk (a hard link),
       stops it unless --force.
   hubchat add <git URL> [--name NAME] [--separate]
       Clone a repository inside the box (never as root) into a new team folder; the shortcut
       goes into the current folder.
-  hubchat remove <folder or name>
+  hubchat remove [folder or name]
       Make a team folder personal again, back where its shortcut was, made safe for git.
   hubchat list
       Every team folder, its shortcut, size, box and running chats; kaptyorka's version, its last
@@ -42,10 +43,13 @@ else:
 Refuse = kc.Refuse
 USAGE = """hubchat: share folders with your team. Team chats run in a separate, locked box.
 
-  hubchat add <folder>       make a folder of yours a team folder (a shortcut stays where it was)
+  hubchat add [folder]       make a folder of yours a team folder (a shortcut stays where it was);
+                             with no folder, the one you are in
   hubchat add <git URL>      get a repository as a new team folder, here in the current folder
   hubchat list               your team folders, and a check that every wall is in place
-  hubchat remove <folder>    make a team folder personal again
+  hubchat remove [folder]    make a team folder personal again; with no folder, the one you are in
+  hubchat update-tools       newer AI tools in the box now (a timer does it daily)
+                             (or name them: codex, claude=2.1.300, opencode=2 for OpenCode 2)
 
 Then cd into a team folder and run claude, codex, opencode, cursor-agent or kimi as usual.
 
@@ -53,11 +57,11 @@ Options for add:
   --name NAME   use another name for the team folder
   --separate    give this folder a box of its own
   --force       share it even with files that look like keys or passwords
-  hubchat update-tools [claude codex ...]   newer AI tools in the box now (a timer does it daily)
-                             (claude=2.1.300 for one version; opencode=2 for OpenCode 2)
 Rarely needed:
-  hubchat token-rotate       give the box a new Claude token (if a team chat may have leaked it)"""
-SHORT = {"add": "hubchat add <folder>   or   hubchat add <git URL>", "remove": "hubchat remove <folder or name>",
+  hubchat token-rotate       give the box a new Claude token (if a team chat may have leaked it)
+  sudo """ + kc.INSTALLER + """ repair    write every file and unit again
+  sudo """ + kc.INSTALLER + """ remove    remove it all (team folders go back first)"""
+SHORT = {"add": "hubchat add [folder]   or   hubchat add <git URL>", "remove": "hubchat remove [folder or name]",
          "list": "hubchat list", "token-rotate": "hubchat token-rotate",
          "update-tools": "hubchat update-tools [claude] [codex] [opencode] [cursor-agent] [kimi]"}
 
@@ -69,6 +73,25 @@ def ask(question: str) -> bool:
         return input(question + " [y/N] ").strip().lower() in ("y", "yes")
     except EOFError:
         return False
+
+
+def here(cmd: str, person: str, team_folder=kc.team_folder) -> str:
+    """`hubchat add` or `hubchat remove` with no folder: the folder you are in, after a question at
+    the terminal; with no terminal, refused with the command to type."""
+    cwd = os.getcwd()
+    hit = team_folder(os.path.realpath(cwd), person)
+    if cmd == "remove" and not hit:
+        raise Refuse("this folder is not a team folder: name one, such as  hubchat remove webapp"
+                     "  (hubchat list shows them)")
+    if cmd == "add" and hit:
+        raise Refuse(f"this folder is already a team folder ({hit[0]}); see: hubchat list")
+    if not sys.stdin.isatty():
+        raise Refuse(f"name the folder, such as  hubchat {cmd} .  for the one you are in")
+    q = f"Make this folder a team folder? {cwd}" if cmd == "add" else \
+        f"Make the team folder {hit[0]} personal again?"
+    if not ask(kc.term(q)):
+        raise Refuse("nothing was changed")
+    return "." if cmd == "add" else hit[0]
 
 
 def base_allow() -> str:
@@ -661,6 +684,8 @@ def main(argv) -> int:
                 raise Refuse(f"unknown option {kc.shown(a)}. Usage: {SHORT.get(cmd, 'hubchat help')}")
             else:
                 pos.append(a)
+        if cmd in ("add", "remove") and not pos:
+            pos = [here(cmd, person)]
         if cmd == "add" and len(pos) == 1:
             if kc.looks_like_url(pos[0]):
                 add_git(person, pos[0], opts["--name"], opts["--separate"])

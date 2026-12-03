@@ -490,6 +490,19 @@ def test_the_test_version_notice_is_everywhere_a_person_looks():
     assert "TEST VERSION" in open(os.path.join(ROOT, "README.md")).read()
 
 
+def test_mac_hubchat_remove_with_no_folder_takes_the_mac_team_folder_you_are_in(monkeypatch):
+    from kaptyorka.secure import kap_mac_hubchat as mh
+    got = []
+    monkeypatch.setattr(mh.kr, "caller_person", lambda: "alice")
+    monkeypatch.setattr(mh.kc, "unfinished_install", lambda: "")
+    monkeypatch.setattr(mh.hc.os, "getcwd", lambda: km.team_root("alice") + "/webapp/src")
+    monkeypatch.setattr(mh.hc.os.path, "realpath", lambda p: p)
+    monkeypatch.setattr(mh.hc.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda q: "y")
+    monkeypatch.setattr(mh, "remove", lambda person, target: got.append(target))
+    assert mh.main(["remove"]) == 0 and got == ["webapp"]
+
+
 def test_tool_installer_profile_on_macos():
     p = kt.mac_profile("/private/var/lib/kaptyorka-tool-stage-claude")
     assert balanced(p) and '(allow file-write* (subpath "/private/var/lib/kaptyorka-tool-stage-claude")' in p

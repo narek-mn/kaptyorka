@@ -264,6 +264,33 @@ def test_fleet_add_smoke_with_fake_run(monkeypatch, home, tmp_path, capsys):
     assert capsys.readouterr().out == "a b@box-2: not a user@host\n" and len(seen) == 4
 
 
+def test_fleet_add_without_person_uses_your_own(monkeypatch, home, capsys):
+    from types import SimpleNamespace
+
+    paths.save_config({"hub": "http://h:1", "token": "adm", "machine": "pc"})
+    asked = []
+
+    def hub(m, u, t, b=None, **k):
+        asked.append((m, u.split("h:1")[1], b))
+        return (200, {"person": "alice", "role": "admin"}) if u.endswith("/api/me") else \
+            (200, {"url": "http://h:1/i/" + "C" * 22})
+    monkeypatch.setattr(http, "request", hub)
+    monkeypatch.setattr(cli.subprocess, "run", lambda argv, **kw: SimpleNamespace(returncode=0, stdout="", stderr=""))
+    assert entry_with_exit(["fleet", "add", "alice@box-1"]) == 0
+    assert capsys.readouterr().out.splitlines()[0] == "these machines become alice's (--person NAME for someone else's)"
+    assert asked == [("GET", "/api/me", None), ("POST", "/api/invites", {"person": "alice"})]
+    monkeypatch.setattr(http, "request", lambda *a, **k: (200, {"role": "admin"}))
+    assert entry_with_exit(["fleet", "add", "alice@box-1"]) == 1
+    assert "add --person NAME" in capsys.readouterr().err
+
+
+def test_fleet_alone_lists_the_machines(monkeypatch, home, capsys):
+    paths.save_config({"hub": "http://h:1", "token": "adm", "machine": "pc"})
+    monkeypatch.setattr(http, "request", lambda *a, **k: (200, []))
+    assert entry_with_exit(["fleet"]) == 0
+    assert capsys.readouterr().out == "no machines yet\n"
+
+
 def test_login_copy_prints_and_exits_by_result(monkeypatch, capsys):
     from kaptyorka import login_copy
 
@@ -698,7 +725,7 @@ def test_cli_hub_refusals_are_one_plain_sentence(args, status, body, said, monke
 
 
 def test_cli_missing_argument_prints_usage_and_one_sentence(capsys):
-    for args in (["invite"], ["people", "remove"], ["project"], ["grant", "bob"], ["fleet"]):
+    for args in (["invite"], ["people", "remove"], ["project"], ["grant", "bob"], ["fleet", "add"]):
         with pytest.raises(SystemExit) as e:
             entry_with(args)
         assert e.value.code == 2
@@ -834,7 +861,8 @@ def test_first_start_output(monkeypatch, home, capsys):
     assert lines[0] == "hub running: http://10.0.0.1:8765"
     assert lines[1].startswith("open the page: http://10.0.0.1:8765/#t=") and "keep this link private" in lines[1]
     assert lines[2] == "invite a teammate: kaptyorka invite <name>"
-    assert lines[3] == cli.MANAGER_NOTE
+    assert lines[3] == "set up the agent tools on this machine too: kaptyorka join"
+    assert lines[4] == cli.MANAGER_NOTE
     assert "installed" not in out + err and "join --hub" not in out
     assert calls == [("install", "kaptyorka-hub")]
 
