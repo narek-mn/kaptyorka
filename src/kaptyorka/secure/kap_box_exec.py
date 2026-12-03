@@ -132,8 +132,9 @@ def plan(tool: str, args, env, home: str, box: str, token: str, pid: int = 0, oc
     elif tool == "kimi":
         # Kimi Code: its own folder in the box's home, no self-update (it could not write
         # /opt/kap-tools anyway), no telemetry, no region marker written beside the program.
-        # Never KIMI_CODE_TRUST_WORKSPACE: a team folder's .kimi-code/mcp.json and local.toml load
-        # only after the person trusts it on Kimi's own screen (research 19, 3.6). Loopback
+        # Never KIMI_CODE_TRUST_WORKSPACE: the person sees Kimi's own "Trust this folder?" screen
+        # (Trust and continue, or Exit: measured on 2.8.1), and what a trusted folder loads
+        # (.kimi-code/mcp.json on 2.8, local.toml rules) runs inside the box. Loopback
         # skips the proxy for the same reason as OpenCode's (a local model server in the box's own
         # network namespace; on macOS the profile still allows only the box's own ports).
         env.pop("KIMI_CODE_TRUST_WORKSPACE", None)
