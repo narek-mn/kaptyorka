@@ -228,7 +228,8 @@ def test_scroll_is_left_alone_while_reading(hub):
 
 def test_manager_state_and_late_answer(hub, tmp_path):
     """The manager says how it is in words (Ready with a session, Off without), and my message to
-    it, a minute old with no answer, says "No answer yet" with the reason."""
+    it, a minute old with no answer, says "No answer yet" with the reason. Switched off (this
+    hub's switch) and gone, a member gets its greyed row last and no chat with it."""
     store, url = hub
     shots = Path(os.environ.get("KAPTYORKA_SHOTS") or tmp_path)
     from kaptyorka.manager import ManagerStore
@@ -253,12 +254,15 @@ def test_manager_state_and_late_answer(hub, tmp_path):
     with chrome() as page:
         page.go(url)
         assert page.wait(f'{chip}?.textContent') == "Off"
-        page.js('document.querySelector("#agents .row.mgr").click()')
-        assert page.wait('document.querySelector("#log .tick.late .why")?.textContent') == "\u00b7 the manager is switched off"
+        assert page.js('[...document.querySelectorAll("#agents .row")].pop().classList.contains("off")')
+        assert page.js('document.querySelector("#agents .row.mgr .subline").textContent') == \
+            "switched off: ask for a door under Ask for access"
+        assert page.js('document.getElementById("text").placeholder') != "Message manager"
         # the hub's reason (manager_why, test_refusal checks the feed sends it): under the name and on the message
         why = "reply blocked by the model's safety filter 4 times within an hour (last at 14:05); restarts stopped until 15:00"
         page.js("""(() => { const f = window.fetch; window.fetch = (u, o) => f(u, o).then(r => !String(u).startsWith("/api/feed") ? r :
           r.json().then(d => new Response(JSON.stringify(Object.assign(d, { manager: "blocked", manager_why: %s })), { status: 200 }))); })()""" % json.dumps(why))
         assert page.wait(f'{chip}?.textContent === "Can\'t start" && {chip}.textContent')
+        page.js('document.querySelector("#agents .row.mgr").click()')  # not off: its chat is back
         assert page.js('document.querySelector("#agents .row.mgr .subline").textContent') == why
         assert page.wait('document.querySelector("#log .tick.late .why")?.textContent === %s' % json.dumps("\u00b7 " + why))

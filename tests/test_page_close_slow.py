@@ -13,7 +13,6 @@ from chrome import chrome, chrome_path
 from conftest import start_hub
 from helpers import person
 from kaptyorka import http
-from kaptyorka.manager import ManagerStore
 from kaptyorka.store import Store
 
 pytestmark = [pytest.mark.slow,
@@ -39,8 +38,7 @@ def open_idle(page, name):
 
 
 def test_who_sees_the_x_and_what_it_does(tmp_path):
-    store = Store(tmp_path / "hub.db")
-    ManagerStore(store).set_enabled(False, "test")
+    store = Store(tmp_path / "hub.db")  # the manager on, not running: bob's page opens its chat
     _, admin = person(store, "alice", "admin")
     bob, token = person(store, "bob")
     store.project_register("proj-a", by="alice")
