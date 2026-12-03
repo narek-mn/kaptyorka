@@ -102,8 +102,11 @@ def test_every_dependency_has_a_probe_or_says_it_has_none():
     assert {d.tool for d in compat.DEPS} == {"claude-code", "opencode", "codex"}
 
 
-def test_a_sound_claude_install_passes_every_cheap_probe(home, sock):
+def test_a_sound_claude_install_passes_every_cheap_probe(home, sock, monkeypatch):
     sound_install(home, sock)
+    exe = home / "claude"   # the program itself, not whatever claude this machine has (CI has none)
+    exe.write_bytes(b"\0 CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR \0")
+    monkeypatch.setattr(compat.shutil, "which", lambda name: str(exe) if name == "claude" else None)
     tmp = notes(home / "tmp", f"unknown-{CHILD}", f"{CHILD}.0bdd790c2280a985")
     res = compat.cheap(["claude-code"], compat.Ctx(home, SOUND, tmp=tmp))
     assert broken_ids(res) == []

@@ -10,6 +10,7 @@ tests/secure/sliceN-results.tsv."""
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -41,6 +42,7 @@ def test_secure_container(name, request):
     results = HERE / f"{name}-results.tsv"
     results.unlink(missing_ok=True)
     env = {k: v for k, v in os.environ.items() if k not in ("KEEP", "PHASES", "C", "REPO", "TOOLS")}
+    env.setdefault("PY", sys.executable)   # slices 3, 5, 6 build the hub's wheel: this python's `build`, not python3's
     try:
         r = subprocess.run(["bash", str(HERE / f"{name}.sh")], env=env, capture_output=True, text=True, errors="replace",
                            timeout=LIMIT)

@@ -407,6 +407,7 @@ def test_helper_chats_count_as_running_chats(tmp_path, monkeypatch):
     monkeypatch.setattr(ku, "CGROUP", str(cg))
     monkeypatch.setattr(ku, "PROC", str(proc))
     monkeypatch.setattr(ku.kc, "TOOLS_DIR", "/opt/kap-tools")
+    monkeypatch.setattr(ku, "MAC", False)   # the Linux box's units and /proc, also when run on a Mac
     calls = []
 
     def fake(cmd, **kw):

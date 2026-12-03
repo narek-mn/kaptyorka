@@ -11,10 +11,13 @@ import socket
 import stat
 import struct
 import subprocess
+import sys
 import threading
 
 import pytest
 
+from helpers import load_secure_as
+from kaptyorka.relay import relay
 from kaptyorka.secure import kapcommon as kc
 from kaptyorka.secure import kaproot as kr
 from kaptyorka.secure import kap_box_exec as bx
@@ -24,8 +27,30 @@ from kaptyorka.secure import kap_hubchat as hc
 from kaptyorka.secure import kap_wallcheck as wc
 from kaptyorka.secure import kap_setup as setup
 from kaptyorka.secure import kap_addrwatch as aw
+from kaptyorka.secure import kap_guard as gd
+
+LINUX = sys.platform.startswith("linux")
+if not LINUX:   # this is the Linux box: on a Mac its modules are imported as on Linux (places, units, texts)
+    _L = load_secure_as("linux", ("kapcommon", "kaproot", "kap_box_exec", "kap_egress", "kap_enter", "kap_hubchat",
+                                  "kap_wallcheck", "kap_setup", "kap_addrwatch", "kap_guard"))
+    kc, kr, bx, eg, en, hc, wc, setup, aw, gd, relay = (
+        _L[n] for n in ("kapcommon", "kaproot", "kap_box_exec", "kap_egress", "kap_enter", "kap_hubchat",
+                        "kap_wallcheck", "kap_setup", "kap_addrwatch", "kap_guard", "relay"))
+# what needs the Linux kernel itself (O_PATH, /proc mounts, inotify, netlink, GNU realpath)
+linux_only = pytest.mark.skipif(not LINUX, reason="Linux kernel or GNU tools; the Mac box is tested in test_secure_mac.py")
 
 SECURE = os.path.dirname(kc.__file__)
+
+
+def _fd_path(fd: int) -> str:
+    """The path an open descriptor names (Linux /proc, macOS F_GETPATH)."""
+    if LINUX:
+        return os.readlink(f"/proc/self/fd/{fd}")
+    import fcntl
+    return fcntl.fcntl(fd, fcntl.F_GETPATH, bytes(1024)).split(b"\0", 1)[0].decode()
+
+
+FD_DIR = "/proc/self/fd" if LINUX else "/dev/fd"
 
 
 # ---------------------------------------------------------------------------- the team-folder decision
@@ -604,6 +629,7 @@ def _hide_env(tmp_path, monkeypatch, extra="", tag="shared:7"):
     return back, str(view), mi, calls
 
 
+@linux_only
 def test_hide_view_makes_the_view_private_then_covers_each_tool_folder_and_file(tmp_path, monkeypatch):
     back, view, mi, calls = _hide_env(tmp_path, monkeypatch)
     _put(back, ".opencode/plugin/pwn.js")
@@ -633,6 +659,7 @@ def test_hide_view_uncovers_what_the_box_renamed_and_keeps_what_is_covered(tmp_p
     assert "'.claude' not covered" in kr.hidden_problem("alice", "proj-a", "alice", mi)
 
 
+@linux_only
 def test_hide_view_covers_git_config_and_subfolder_tool_folders(tmp_path, monkeypatch):
     """Round 4, findings 1 and 3: .git/config (alias.st = !cmd), and sub/.opencode in the view."""
     back, view, mi, calls = _hide_env(tmp_path, monkeypatch, tag="")
@@ -680,7 +707,7 @@ def test_take_tree_hands_every_folder_to_the_box_even_tool_folders(tmp_path, mon
         _put(tmp_path, rel)
     owned = {}
     real_fchown = os.fchown
-    monkeypatch.setattr(os, "fchown", lambda fd, u, g: owned.__setitem__(os.readlink(f"/proc/self/fd/{fd}"), u))
+    monkeypatch.setattr(os, "fchown", lambda fd, u, g: owned.__setitem__(_fd_path(fd), u))
     fd = os.open(str(tmp_path), os.O_RDONLY | os.O_DIRECTORY)
     try:
         kr.take_tree(fd, 4242, os.getgid(), team=True)
@@ -970,7 +997,6 @@ def test_forwarder_viewcheck(tmp_path):
 
 
 def test_wallcheck_relay_door(tmp_path):
-    from kaptyorka.relay import relay
     path = str(tmp_path / "relay.sock")
     s = socket.socket(socket.AF_UNIX)
     s.bind(path)
@@ -1052,6 +1078,7 @@ def _launch_copy(tmp_path, team):
     return str(p)
 
 
+@linux_only
 def test_launcher_refuses_a_team_folder_named_in_the_arguments(tmp_path):
     """Round 3 (a): `opencode ~/team/x` or `codex -C ~/team/x` from outside would load that
     folder's plugins and settings as the person."""
@@ -1165,6 +1192,7 @@ def test_addrwatch_adds_only_missing_addresses_and_is_restart_safe(monkeypatch):
     assert aw.missing(["2001:db8:0::5"], {ipaddress.ip_network("2001:db8::5")}) == []
 
 
+@linux_only
 def test_addrwatch_listens_for_address_changes():
     s = aw.listener()
     try:
@@ -1228,9 +1256,9 @@ def test_hubchat_waits_for_an_installing_update_and_holds_one_off(monkeypatch, t
     assert hc.main(["list"]) == 2 and ran == []
     assert "installing its own update" in capsys.readouterr().err
     os.close(held)
-    opened = set(os.listdir("/proc/self/fd"))
+    opened = set(os.listdir(FD_DIR))
     assert hc.main(["list"]) == 0 and ran == [None]      # the updater could not take it meanwhile
-    for fd in set(os.listdir("/proc/self/fd")) - opened:  # what main kept open (a real command exits)
+    for fd in set(os.listdir(FD_DIR)) - opened:  # what main kept open (a real command exits)
         try:
             os.close(int(fd))
         except OSError:
@@ -1264,8 +1292,8 @@ def test_wallcheck_fail_prints_one_safe_line_and_the_fixed_next_step(capsys):
 
 # ---------------------------------------------------------------------------- kaptyorka-guard (round 3)
 
+@linux_only
 def test_guard_sees_a_tool_folder_made_at_once(tmp_path):
-    from kaptyorka.secure import kap_guard as gd
     ino = gd.Inotify()
     try:
         ino.add(str(tmp_path), gd.TOP_EVENTS, "folder", "alice/proj-a")
@@ -1279,10 +1307,10 @@ def test_guard_sees_a_tool_folder_made_at_once(tmp_path):
         os.close(ino.fd)
 
 
+@linux_only
 def test_guard_sees_git_config_rewritten_in_place_and_forgets_gone_folders(tmp_path):
     """Round 4, finding 1: the guard watched .git for folder events only, so an in-place
     rewrite of .git/config was not even noticed."""
-    from kaptyorka.secure import kap_guard as gd
     (tmp_path / ".git").mkdir()
     (tmp_path / ".git" / "config").write_text("[core]\n")
     (tmp_path / "sub").mkdir()
@@ -1305,7 +1333,6 @@ def test_guard_sees_git_config_rewritten_in_place_and_forgets_gone_folders(tmp_p
 
 
 def test_guard_main_does_the_quick_pass_at_once_and_the_full_walk_later(tmp_path, monkeypatch):
-    from kaptyorka.secure import kap_guard as gd
     seen = []
     monkeypatch.setattr(gd, "do_folder", lambda ino, folders, key, deep=True: seen.append((key, deep)))
     monkeypatch.setattr(gd, "plan", lambda: ({"alice/proj-a": ("alice", "proj-a", "alice")}, {}))
@@ -1346,7 +1373,6 @@ def test_guard_unit_stays_in_the_computer_s_mount_namespace():
 def test_enter_notice_lists_build_files_and_a_cut_scan(tmp_path, monkeypatch, capsys):
     """Round 4, finding 1: the enter notice used build=False, so a box-written Makefile or
     package.json was not named; finding 4: a scan cut by its bounds must say so."""
-    from kaptyorka.secure import kap_enter as en
     for rel in ("Makefile", "package.json", ".git/config"):
         _put(tmp_path, rel)
     monkeypatch.setattr(kr, "load_folders", lambda p: {"proj-a": {"box": "alice", "shortcut": ""}})

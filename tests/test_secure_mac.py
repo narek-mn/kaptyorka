@@ -3,7 +3,6 @@ pure decisions, checked here on any system. The real walls are checked on a Mac 
 tests/mac-box/run.sh in .github/workflows/mac-box.yml."""
 import ast
 import errno
-import importlib
 import json
 import os
 import plistlib
@@ -13,6 +12,7 @@ import sys
 
 import pytest
 
+from helpers import load_secure_as
 from kaptyorka.relay import relay as R  # noqa: F401  (the Linux copies; the darwin ones below)
 from kaptyorka.secure import kap_mac as km
 from kaptyorka.secure import kap_mac_setup as ms
@@ -24,29 +24,10 @@ MAC_MODULES = ("kapcommon", "kaproot", "kap_mac", "kap_mac_setup", "kap_mac_ente
                "kap_mac_wallcheck", "kap_mac_daemon", "kap_tools", "kap_update", "kap_setup", "kap_claude_token")
 
 
-def _ours(name: str) -> bool:
-    return name in ("kaptyorka.secure", "kaptyorka.relay") or name.startswith(("kaptyorka.secure.", "kaptyorka.relay."))
-
-
 def load_darwin() -> dict:
     """Fresh copies of the secure modules imported as on a Mac (sys.platform "darwin"), so every
     place and text they build is the Mac's. The Linux copies in sys.modules are put back after."""
-    saved = {n: sys.modules.pop(n) for n in [n for n in sys.modules if _ours(n)]}
-    real = sys.platform
-    sys.platform = "darwin"
-    try:
-        out = {n: importlib.import_module(f"kaptyorka.secure.{n}") for n in MAC_MODULES}
-        out["relay"] = importlib.import_module("kaptyorka.relay.relay")
-    finally:
-        sys.platform = real
-        for n in [n for n in sys.modules if _ours(n)]:
-            del sys.modules[n]
-        sys.modules.update(saved)
-        for n, m in saved.items():
-            parent, _, child = n.rpartition(".")
-            if parent in sys.modules:
-                setattr(sys.modules[parent], child, m)
-    return out
+    return load_secure_as("darwin", MAC_MODULES)
 
 
 MAC = load_darwin()

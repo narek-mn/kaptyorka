@@ -12,6 +12,13 @@ import pytest
 
 _REAL_CONNECT = sqlite3.connect
 
+# macOS: the default temp folder (/var/folders/xx/.../T) makes tmp_path so long that a Unix
+# socket inside it passes the 104-byte limit ("AF_UNIX path too long"). Set before pytest makes
+# its base temp folder, and inherited by the xdist workers.
+if os.uname().sysname == "Darwin" and len(tempfile.gettempdir()) > 20:
+    os.environ["TMPDIR"] = "/tmp"
+    tempfile.tempdir = None
+
 
 def _connect_without_fsync(*args, **kwargs):
     """Test databases are thrown away: no fsync per write (the store writes in autocommit

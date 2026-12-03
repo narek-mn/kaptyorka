@@ -1,4 +1,6 @@
 import asyncio
+import importlib
+import sys
 from typing import Any
 
 import httpx2
@@ -6,6 +8,32 @@ from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
 run = asyncio.run
+
+
+def _secure_or_relay(name: str) -> bool:
+    return name in ("kaptyorka.secure", "kaptyorka.relay") or name.startswith(("kaptyorka.secure.", "kaptyorka.relay."))
+
+
+def load_secure_as(platform: str, names) -> dict:
+    """Fresh copies of the secure modules `names` (and the relay) imported as on `platform`
+    (sys.platform "darwin" or "linux"), so every place and text they build is that system's.
+    The copies in sys.modules are put back after."""
+    saved = {n: sys.modules.pop(n) for n in [n for n in sys.modules if _secure_or_relay(n)]}
+    real = sys.platform
+    sys.platform = platform
+    try:
+        out = {n: importlib.import_module(f"kaptyorka.secure.{n}") for n in names}
+        out["relay"] = importlib.import_module("kaptyorka.relay.relay")
+    finally:
+        sys.platform = real
+        for n in [n for n in sys.modules if _secure_or_relay(n)]:
+            del sys.modules[n]
+        sys.modules.update(saved)
+        for n, m in saved.items():
+            parent, _, child = n.rpartition(".")
+            if parent in sys.modules:
+                setattr(sys.modules[parent], child, m)
+    return out
 
 
 def _headers(hub, ident: dict) -> dict:

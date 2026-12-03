@@ -642,7 +642,10 @@ def hide_view(person: str, name: str, box: str, mi: Optional[List[dict]] = None,
     pass). The view is made private first: a mount below it then stays in the view and never
     shows in the box's own copy of the folder (measured: on a shared view, a mount at the view's
     .opencode also appeared over the box's). Returns what it changed; info, when given, gets
-    the folders walked ("walked") and why the walk was cut ("cut")."""
+    the folders walked ("walked") and why the walk was cut ("cut").
+    Linux only (mounts, O_PATH, /proc/self/fd): the Mac box has no views (kap_mac)."""
+    if kc.MAC:
+        raise Refuse("covers in a view are Linux only")
     where = kc.view_path(person, name)
     mi = mounts() if mi is None else mi
     view = [m for m in mi if m["point"] == where]
