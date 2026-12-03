@@ -315,7 +315,7 @@ class World:
                       "-c", str(self.folders[folder]), "--", "kimi")
         target, pid = r.stdout.split()
         w = Window(self, target, int(pid), folder)
-        wait("kimi's input box", 60, lambda: "Welcome to Kimi Code" in w.screen(), w.screen)
+        wait("kimi's input box", 60, lambda: ("Welcome to Kimi Code" in w.screen() or "Send /help for help" in w.screen()), w.screen)
         assert Path(f"/proc/{w.pid}/comm").read_text().strip() == "kimi-code", "not Kimi itself"
         time.sleep(1)
         w.say(first)
