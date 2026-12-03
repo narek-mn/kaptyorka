@@ -12,7 +12,7 @@ import pytest
 from helpers import write_session_file
 from kaptyorka import identity
 from kaptyorka.adapters.base import DeliveryError, Session
-from kaptyorka.adapters.claude import ClaudeAdapter
+from kaptyorka.adapters.claude import CLAUDE_CODE_TESTED, ClaudeAdapter
 
 
 def dead_pid() -> int:
@@ -192,8 +192,8 @@ def test_newer_version_warns_once(home, tmp_path):
     a.sessions()
     a.sessions()
     assert len(lines) == 1
-    assert lines[0] in ("claude-code 2.2.0 is newer than tested 2.1.331; push may break, pull still works",
-                        "claude-code 2.10.1 is newer than tested 2.1.331; push may break, pull still works")
+    assert lines[0] in (f"claude-code {v} is newer than tested {CLAUDE_CODE_TESTED}; push may break, pull still works"
+                        for v in ("2.2.0", "2.10.1"))
 
 
 def test_tested_version_does_not_warn(home, tmp_path):

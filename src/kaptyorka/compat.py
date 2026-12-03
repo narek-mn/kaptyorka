@@ -1146,6 +1146,10 @@ def full(folder: Path, home: Path, run: Callable, extra: List[str] = (), log=pri
         job = ""
         for i in ("claude.bg_launch", "claude.bg_isolation", "claude.push", "claude.stop", "claude.rm"):
             res[i] = probe(BY_ID[i], ctx)
+        # the other expensive probes (not cheap, so only here), such as claude.setup_token
+        for d in DEPS:
+            if d.tool == "claude-code" and d.probed and d.id not in res:
+                res[d.id] = probe(d, ctx)
         return res
     finally:
         if job:
