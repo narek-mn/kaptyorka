@@ -1,8 +1,12 @@
+import collections
+import faulthandler
 import os
 import shlex
+import signal
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -43,6 +47,33 @@ def pytest_configure(config):
         for k in ("GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"):
             os.environ.setdefault(k, "test@example.invalid")
         config._kaptyorka_fake_home = fake
+    if sys.platform == "darwin" and os.environ.get("PYTEST_XDIST_WORKER"):
+        _name_the_tests_on_sigint()
+
+
+# macOS CI: a worker that gets SIGINT says which tests it ran in the last seconds. execnet sends
+# its own worker SIGINT about 5 s after the worker's channel to the controller (fd 3 and 4)
+# broke, so the culprit is a test just before the one that was running, not that one.
+_RECENT = collections.deque(maxlen=200)
+
+
+def pytest_runtest_logstart(nodeid, location):
+    _RECENT.append((time.monotonic(), nodeid))
+
+
+def _name_the_tests_on_sigint():
+    err = os.dup(2)   # the real stderr: pytest captures fd 2 only while a test runs
+
+    def said(signum, frame):
+        now = time.monotonic()
+        lines = [f"{now - t:6.1f} s ago  {n}" for t, n in _RECENT if now - t < 30]
+        os.write(err, (f"\n[{os.environ.get('PYTEST_XDIST_WORKER')}] SIGINT; the tests this worker started"
+                       f" in the last 30 s (execnet sends SIGINT ~5 s after a test broke fd 3/4):\n  "
+                       + "\n  ".join(lines) + "\n").encode())
+        faulthandler.dump_traceback(file=err, all_threads=True)
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGINT, said)
 
 
 def pytest_unconfigure(config):

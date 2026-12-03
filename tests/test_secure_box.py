@@ -868,20 +868,29 @@ def test_box_exec_plan_per_tool():
 
 
 def test_box_exec_reads_and_closes_the_token_fd():
-    r, w = os.pipe()
-    os.write(w, b"sk-ant-oat01-test\n")
-    os.close(w)
-    saved = os.dup(3) if _fd_open(3) else None
-    try:
-        os.dup2(r, 3)
-        env = {"LISTEN_FDS": "1", "LISTEN_PID": str(os.getpid()), "LISTEN_FDNAMES": "claude-token"}
-        assert bx.take_token(env) == "sk-ant-oat01-test"
-        assert not _fd_open(3) and "LISTEN_FDS" not in env
-    finally:
-        os.close(r)
-        if saved is not None:
-            os.dup2(saved, 3)
-            os.close(saved)
+    """In a child process: fd 3 of a pytest-xdist worker is its channel to the controller. Swapping
+    it, even briefly, breaks a read in flight on macOS, and the worker then interrupts itself."""
+    src = os.path.dirname(os.path.dirname(os.path.dirname(bx.__file__)))
+    script = f"""
+import os, sys
+sys.path.insert(0, {src!r})
+from kaptyorka.secure import kap_box_exec as bx
+r, w = os.pipe()
+os.write(w, b"sk-ant-oat01-test\\n")
+os.close(w)
+if r != 3:
+    os.dup2(r, 3)
+    os.close(r)
+env = {{"LISTEN_FDS": "1", "LISTEN_PID": str(os.getpid()), "LISTEN_FDNAMES": "claude-token"}}
+tok = bx.take_token(env)
+try:
+    os.fstat(3); still = True
+except OSError:
+    still = False
+print(tok, still, sorted(env))
+"""
+    r = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=20)
+    assert r.stdout.strip() == "sk-ant-oat01-test False []", r.stderr
 
 
 def test_box_exec_hands_the_token_only_to_an_unreadable_claude(tmp_path):
@@ -898,6 +907,8 @@ def test_box_exec_hands_the_token_only_to_an_unreadable_claude(tmp_path):
 
 def test_box_exec_hands_the_token_on_a_socket_read_once():
     fd = 60
+    while _fd_open(fd):      # never over a descriptor the test process uses
+        fd += 1
     bx.hand_token("sk-ant-oat01-test", fd)
     try:
         assert stat.S_ISSOCK(os.fstat(fd).st_mode) and os.get_inheritable(fd)
