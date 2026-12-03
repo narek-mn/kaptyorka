@@ -21,6 +21,9 @@ the undocumented parts each have a Dep in compat.py):
   streaming"), so /hub is answered with a message the turn carries, never a block.
 - /title (alias /rename) sets state.json `title` with titleKind custom; before that the title
   is the first prompt (replaceable) or one Kimi generated; "New Session" or none is no title.
+Kimi Code 2.9.0, read against 2.8.1 in its source: the same hook events and stdin, session
+files, process title, sign-in file, flags and mcp.json; its lock JSON gains a `liveness` field,
+its TUI opens full-screen, and its trust screen asks "Trust this project?".
 
 Key: kimi:<session id>; project = basename of the session's cwd.
 """

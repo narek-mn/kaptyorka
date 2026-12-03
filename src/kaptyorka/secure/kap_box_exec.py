@@ -133,9 +133,10 @@ def plan(tool: str, args, env, home: str, box: str, token: str, pid: int = 0, oc
     elif tool == "kimi":
         # Kimi Code: its own folder in the box's home, no self-update (it could not write
         # /opt/kap-tools anyway), no telemetry, no region marker written beside the program.
-        # Never KIMI_CODE_TRUST_WORKSPACE: the person sees Kimi's own "Trust this folder?" screen
-        # (Trust and continue, or Exit: measured on 2.8.1), and what a trusted folder loads
-        # (.kimi-code/mcp.json on 2.8, local.toml rules) runs inside the box. Loopback
+        # Never KIMI_CODE_TRUST_WORKSPACE: the person sees Kimi's own "Trust this project?" screen
+        # (2.8.1: "Trust this folder?"; Trust and continue, or Exit), and what a trusted folder
+        # loads (2.8: .kimi-code/mcp.json and local.toml allow rules; 2.9: neither, the managed
+        # policy refuses them) runs inside the box. Loopback
         # skips the proxy for the same reason as OpenCode's (a local model server in the box's own
         # network namespace; on macOS the profile still allows only the box's own ports).
         env.pop("KIMI_CODE_TRUST_WORKSPACE", None)
@@ -217,10 +218,12 @@ def codex_server(prog: str, env: dict, sock: str, wait: float = 20) -> int:
 
 
 KIMI_BEGIN, KIMI_END = "# kaptyorka start", "# kaptyorka end"
-# Kimi Code 2.8.1 config.toml keys that run a program (read in its bundle, research round 7):
-# [[hooks]] (any event), [environments.*] (a "command" or docker/ssh environment a chat runs in)
-# and [hosts.*] (ssh with an identity file and a remote program). Dropped wherever they are.
-KIMI_CODE_KEYS = ("hooks", "environments", "hosts")
+# Kimi Code 2.8.1 config.toml keys that run a program (read in its bundle, research round 7;
+# 2.9.0 adds none): [[hooks]] (any event), [environments.*] (a "command" or docker/ssh environment
+# a chat runs in) and [hosts.*] (ssh with an identity file and a remote program); and
+# default_permission_mode, which a chat could set to "auto" or "yolo" for every later chat
+# (2.8.1 has no managed policy to refuse it). Dropped wherever they are.
+KIMI_CODE_KEYS = ("hooks", "environments", "hosts", "default_permission_mode")
 # tui.toml: a status line command runs at every redraw, an editor command at its key
 KIMI_TUI_KEYS = (("status_line", "command"), ("editor", "command"))
 TOML_MAX = 1 << 20
@@ -426,7 +429,8 @@ def _remove_box_file(path: str) -> None:
 def kimi_hooks(home: str, block: str) -> bool:
     """The team hub's [[hooks]] block (BOXCONF/kimi/hooks.toml) in the box's own Kimi config.toml,
     once, at its end, and no other hook. Kimi Code 2.8.1 reads hooks only from there (2.9 and
-    later run the managed ones of /etc/kimi/code and skip these: policy.toml allow_managed_only).
+    later run the managed ones of /etc/kimi/code and skip these: policy.toml allow_managed_only;
+    measured on 2.9.0 by slice5's K-P rows).
     The file stays the box's (Kimi rewrites it at /login and /model), so a chat can write a hook
     of its own there that every later Kimi chat of the box would run (red team round 7,
     finding 6): at each start every [[hooks]] table, ours too, with or without the markers, and

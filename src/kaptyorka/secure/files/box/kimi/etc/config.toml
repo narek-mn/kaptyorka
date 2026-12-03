@@ -6,8 +6,9 @@
 telemetry = false
 
 [workspace]
-# Kimi's "Trust this folder?" screen stays (its only other choice is Exit, measured on 2.8.1):
-# a team folder's own .kimi-code/mcp.json and local.toml load once trusted, inside the box
+# Kimi's "Trust this project?" screen stays (2.8.1: "Trust this folder?"; its only other choice
+# is Exit): a team folder's own local.toml loads once trusted, inside the box (its MCP servers
+# and allow rules do not: policy.toml)
 require_trust = true
 
 [[hooks]]

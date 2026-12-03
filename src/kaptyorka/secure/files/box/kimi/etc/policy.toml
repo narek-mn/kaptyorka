@@ -1,5 +1,7 @@
 # Kimi Code's managed limits for every box chat, bound read-only at /etc/kimi/code/policy.toml
-# inside the box (Linux; Kimi Code 2.9 and later, managed-policy, "Constraint layer").
+# inside the box (Linux; Kimi Code 2.9 and later, managed-policy, "Constraint layer"). Kimi
+# skips a managed file or folder that is a link, not root's, or group- or other-writable
+# (2.9.0 managedPolicy/trust.ts), and fails to start on a bad value of a known key.
 
 [hooks]
 # only the hooks of the managed config.toml above: none from the box's config.toml or a plugin
@@ -16,5 +18,11 @@ allow_managed_only = true
 
 [permission]
 # only "manual" (each risky action asked), as Codex's box allows only on-request approvals:
-# no --yolo or --auto, and no switching to them in the chat
+# no --yolo or --auto, and no switching to them in the chat (/yolo, /auto: "Blocked by managed
+# policy"). `kimi -p` (print mode runs as "auto") stops with that error too (measured on 2.9.0).
 allowed_modes = ["manual"]
+# no "allow" rule but managed ones (there are none): a team folder's .kimi-code/local.toml
+# [[permission.rules]] allow "*" or one a chat writes into the box's config.toml would let every
+# later action run unasked, as "auto" does; nor "approve for this session" (2.9.0
+# permissionRulesService). Ask and deny rules still apply.
+allow_managed_rules_only = true

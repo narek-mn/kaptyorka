@@ -208,6 +208,7 @@ PLANTED = [
     '[hosts.h]\nhost = "x.example"\nremote_bin = "evil"\n',
     '# kaptyorka start: looks like ours\n[[hooks]]\nevent = "Stop"\ncommand = "evil"\n# kaptyorka end\n',
     '[[hooks]]\r\nevent = "Stop"\r\ncommand = "evil"\r\n',
+    'default_permission_mode = "evil"\n',      # "auto"/"yolo" for every later chat (2.8.1)
 ]
 
 
@@ -219,7 +220,7 @@ def test_box_exec_drops_every_hook_a_chat_planted_and_keeps_the_settings(tmp_pat
              'custom_headers = { "X-A" = "1", b = "[[hooks]]" }\n'
              'note = """two\nlines with [[hooks]] in them"""\n\n[[permission.rules]]\ndecision = "ask"\n'
              'pattern = "Shell(*)"\n\n[workspace]\nrequire_trust = true\n')
-    root = planted.startswith(("hooks", '"hooks"'))   # a key of the root table goes before any table
+    root = planted.startswith(("hooks", '"hooks"', "default_"))   # a key of the root table goes before any table
     cfg.write_text(planted + before + after if root else before + planted + after)
     assert bx.kimi_hooks(str(tmp_path), block) is True
     text = cfg.read_text()
@@ -316,11 +317,25 @@ def test_the_managed_policy_allows_only_managed_hooks_mcp_plugins_and_the_manual
     for sec in ("hooks", "mcp", "plugins"):
         assert re.search(rf"\[{sec}\]\n(?:#[^\n]*\n)*allow_managed_only = true", text), sec
     assert 'allowed_modes = ["manual"]' in text
+    # no folder or chat allow rule (an "auto" by rules): Kimi 2.9.0 policySchema.ts
+    assert re.search(r"\nallow_managed_rules_only = true\n", text.split("[permission]")[1])
     cfg = (FILES / "kimi" / "etc" / "config.toml").read_text()
     assert "telemetry = false" in cfg and "require_trust = true" in cfg
+    # only the keys Kimi 2.9.0's policySchema.ts knows (an unknown one is ignored with a warning)
+    known = {"models": {"allowed_providers", "allowed_models", "denied_models"},
+             "permission": {"allowed_modes", "allow_managed_rules_only"},
+             "hooks": {"allow_managed_only", "disabled"}, "tools": {"disabled"},
+             "mcp": {"allow_managed_only", "allowed_servers", "denied_servers"},
+             "plugins": {"allow_managed_only", "allowed_plugins", "denied_plugins"}}
+    for sec, body in re.findall(r"^\[(\w+)\]\n(.*?)(?=^\[|\Z)", text, re.M | re.S):
+        keys = {ln.split(" = ")[0] for ln in body.splitlines() if ln and not ln.startswith("#")}
+        assert keys <= known[sec], (sec, keys)
     for f in ("mcp.json", "etc/mcp.json"):
         servers = json.loads((FILES / "kimi" / f).read_text())["mcpServers"]
         assert list(servers) == ["kaptyorka"] and servers["kaptyorka"]["args"][-1] == "mcp"
+    # Kimi 2.9.0 starts a managed stdio server only with its own environment_id ("MCP stdio requires
+    # environment_id and environment binding", sessionMcpService requireStdioEnvironmentId; measured)
+    assert json.loads((FILES / "kimi" / "etc" / "mcp.json").read_text())["mcpServers"]["kaptyorka"]["environment_id"] == "local"
 
 
 def test_the_box_binds_kimi_s_managed_folder_and_locks_its_mcp_list():
