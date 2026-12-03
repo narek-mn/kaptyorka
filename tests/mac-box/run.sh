@@ -205,7 +205,9 @@ check README-MAC-BLOCK "the README's lines verify the signed installer and run i
      && ! grep -q "$CODE" "$RB/hub.log" && echo 0 || echo 1)" "$(printf '%s' "$o" | tail -4) | $ran"
 # what a laptop installed by these lines keeps as its Python (sys.executable): the same path the real
 # install below is given with --python, so every row after it runs on what a teammate's Mac has
-check README-MAC-BLOCK-SAME-PYTHON "the lines' Python is KAP_PY" "$(has "$ran" "exe=$PY args=" && echo 0 || echo 1)" "$ran (KAP_PY=$PY)"
+# Python reports its resolved path (Versions/Current is a link to Versions/3.x): compare real paths
+PYREAL=$("$PY" -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$PY")
+check README-MAC-BLOCK-SAME-PYTHON "the lines' Python is KAP_PY" "$(has "$ran" "exe=$PYREAL args=" && echo 0 || echo 1)" "$ran (KAP_PY=$PY, real $PYREAL)"
 readme_block tampered tampered "$RB/key.pub"
 o=$(cat "$RB/tampered.out")
 log "README lines, tampered" "$o"
