@@ -31,9 +31,9 @@ jobs:
           mkdir installer
           python -I src/kaptyorka/secure/kap_installer.py build installer/kaptyorka-secure-setup.pyz | tee installer/kaptyorka-secure-setup.pyz.sha256
           python -I installer/kaptyorka-secure-setup.pyz 2>&1 | grep -q 'run it with sudo'
-          # the release key the installer pins (kap_release.RELEASE_KEY): a placeholder means laptops never update
+          # the release key the installer pins (kap_release.RELEASE_KEY): a placeholder means nothing can be signed, so no release
           key=$(python -I -c 'import sys; sys.path.insert(0, "src/kaptyorka/secure"); import kap_release; print(kap_release.code_key())')
-          [ -n "$key" ] || echo "::warning::kap_release.RELEASE_KEY is the placeholder: this installer cannot verify updates (kap_release.py set-key)"
+          [ -n "$key" ] || { echo "::error::kap_release.RELEASE_KEY is the placeholder: nothing can be signed or installed (run kap_release.py set-key and commit before tagging)"; exit 1; }
       - uses: actions/upload-artifact@v7
         with:
           name: dist
