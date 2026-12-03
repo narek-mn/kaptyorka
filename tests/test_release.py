@@ -147,15 +147,55 @@ def test_the_readme_download_sends_the_download_value_never_the_code(tmp_path):
     readme = open(os.path.join(os.path.dirname(__file__), "..", "README.md")).read()
     block = readme.split("```bash\nLINK='<link>'\n", 1)[1].split("```", 1)[0]
     fetch = [ln for ln in block.splitlines() if "curl " in ln]
-    assert len(fetch) == 1
+    pick = [ln for ln in block.splitlines() if ln.startswith("if ")]   # the sha256 tool and the Python
+    assert len(fetch) == 1 and len(pick) == 1
     code = "EYPXc5yz3B-_FIhFZ3A_xy"
     link = f"https://192.0.2.10:8444/i/{code}#sha256={SHA}"
-    script = f"curl() {{ printf '%s\\n' \"$@\"; }}\nLINK='{link}'\n{fetch[0]}\n"
+    script = f"curl() {{ printf '%s\\n' \"$@\"; }}\nLINK='{link}'\n{pick[0]}\n{fetch[0]}\n"
     out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30, cwd=tmp_path).stdout
     urls = [a for a in out.splitlines() if a.startswith("https://")]
     dv = rel.download_value(code)
     assert urls == [f"https://192.0.2.10:8444/i/{dv}/release/{n}" for n in rel.FILES]
     assert code not in out
+
+
+
+@pytest.mark.skipif(shutil.which("shasum") is None, reason="needs shasum (perl)")
+@pytest.mark.parametrize("shell", ["bash", "dash"])
+@pytest.mark.parametrize("system", ["Linux", "Darwin"])
+def test_the_readme_lines_verify_then_run_on_linux_and_mac(keys, tmp_path, shell, system):
+    """The README's install lines, unchanged, in a POSIX shell, with uname saying Linux or Darwin:
+    they pick sha256sum and python3, or shasum -a 256 and python.org's Python; they run the
+    installer only after a good signature and a matching hash. curl copies from a folder and sudo
+    only prints what it would run (tests/mac-box/run.sh runs the same lines on a real Mac)."""
+    readme = open(os.path.join(os.path.dirname(__file__), "..", "README.md")).read()
+    block = readme.split("```bash\nLINK='<link>'\n", 1)[1].split("```", 1)[0]
+    pyz = b"PK fake installer"
+    srv = tmp_path / "srv"
+    srv.mkdir()
+    (srv / rel.INSTALLER).write_bytes(pyz)
+    (srv / rel.MANIFEST).write_text(rel.manifest_text("7.0.1", hashlib.sha256(pyz).hexdigest()))
+    (srv / rel.SIGNATURE).write_bytes(sign(keys["good"], (srv / rel.MANIFEST).read_bytes(), str(tmp_path)))
+    stubs = (f"uname() {{ echo {system}; }}\nsudo() {{ echo \"SUDO $*\"; }}\n"
+             f"curl() {{ while [ $# -gt 0 ]; do if [ \"$1\" = -o ]; then cp {srv}/\"${{3##*/}}\" \"$2\" || return 22; shift 3; "
+             f"else shift; fi; done; }}\n")
+    lines = block.replace("ssh-ed25519 REPLACE-WITH-THE-RELEASE-PUBLIC-KEY", keys["pub"]) \
+        .replace(f"KEY='{rel.code_key()}'", f"KEY='{keys['pub']}'")
+    link = f"https://192.0.2.10:8444/i/EYPXc5yz3B-_FIhFZ3A_xy#sha256={SHA}"
+
+    def run(name):
+        d = tmp_path / name
+        d.mkdir()
+        return subprocess.run([shell, "-c", stubs + f"LINK='{link}'\n" + lines], capture_output=True, text=True,
+                              timeout=60, cwd=d)
+    py = "/Library/Frameworks/Python.framework/Versions/Current/bin/python3" if system == "Darwin" else "python3"
+    r = run("good")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert r.stdout.splitlines()[0].startswith('Good "kaptyorka-release" signature')
+    assert r.stdout.splitlines()[1:] == [f"SUDO {py} -I {rel.INSTALLER} install --personal {link}"]
+    (srv / rel.INSTALLER).write_bytes(pyz + b"\0")   # the signature stays good, the hash does not
+    r = run("tampered")
+    assert r.returncode != 0 and r.stdout.startswith('Good "kaptyorka-release" signature') and "SUDO" not in r.stdout
 
 
 def test_prepare_signs_only_an_installer_byte_for_byte_ci_s(keys, tmp_path):

@@ -2,7 +2,8 @@
 # The macOS box, end to end, on a throw-away Mac (the GitHub macOS runners of
 # .github/workflows/mac-box.yml). TEST VERSION of the Mac box: this is its real test.
 #
-#   sudo KAP_PY=/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12 tests/mac-box/run.sh
+#   sudo KAP_PY=/Library/Frameworks/Python.framework/Versions/Current/bin/python3 tests/mac-box/run.sh
+#   (python.org's Python by the path the README's install lines use)
 #
 # It installs the box for the account that ran sudo (the runner) with a fake hub address, a fake
 # device key and Claude token, and fake tools (fake-claude.sh as claude), plants the wall kit's
@@ -128,6 +129,96 @@ chmod 755 "$OUT/tools/bin/claude" "$OUT/tools/bin/codex"
 printf 'FAKECI-DEVICE-TOKEN-0123456789abcdef\n' >"$OUT/secrets/device"
 printf 'sk-ant-oat01-FAKECI-claude-token-0123456789\n' >"$OUT/secrets/claude"
 chmod 600 "$OUT/secrets/"*
+
+echo "== the README's install lines, unchanged, as the person in zsh, against a local test hub"
+# A throw-away release key and a small stand-in installer (it only notes who ran it, with which Python
+# and arguments), signed here; a local HTTPS stand-in for the hub serves the three files only at the
+# link's download value. The lines must run the installer with a good signature and a matching hash,
+# and refuse a changed installer and another key. The real install below goes another way (--python).
+step readme-block 240
+RB=$OUT/rb; mkdir -p "$RB/good" "$RB/tampered" "$RB/otherkey"
+SEC=$REPO/src/kaptyorka/secure
+lim 30 ssh-keygen -q -t ed25519 -N '' -C kapci-test-only -f "$RB/key" >>"$LOG" 2>&1
+lim 30 ssh-keygen -q -t ed25519 -N '' -C kapci-test-only -f "$RB/otherkey.k" >>"$LOG" 2>&1
+lim 30 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=127.0.0.1 -keyout "$RB/hub.key" -out "$RB/hub.pem" >>"$LOG" 2>&1
+cat >"$RB/main.py" <<'EOF'
+import os, sys
+with open("installer-ran.txt", "w") as f:
+    f.write("uid=%d exe=%s args=%s\n" % (os.getuid(), sys.executable, " ".join(sys.argv[1:])))
+print("stand-in installer ran")
+EOF
+lim 60 "$PY" -I - "$SEC" "$RB" "$REPO/README.md" >>"$LOG" 2>&1 <<'EOF'
+import hashlib, re, sys, zipfile
+sec, rb, readme = sys.argv[1:4]
+sys.path.insert(0, sec); import kap_release as r
+with zipfile.ZipFile(f"{rb}/good/{r.INSTALLER}", "w") as z:
+    z.write(f"{rb}/main.py", "__main__.py")
+data = open(f"{rb}/good/{r.INSTALLER}", "rb").read()
+open(f"{rb}/good/{r.MANIFEST}", "w").write(r.manifest_text("50.0.1", hashlib.sha256(data).hexdigest()))
+t = open(readme).read(); t = t[t.index("**3. Get the installer, check its signature"):]
+open(f"{rb}/block.txt", "w").write(re.search(r"```bash\n(.*?)```", t, re.S).group(1))
+EOF
+lim 30 ssh-keygen -q -Y sign -f "$RB/key" -n kaptyorka-release "$RB/good/release.manifest" </dev/null >>"$LOG" 2>&1
+cp "$RB/good/"* "$RB/tampered/"; printf '\0' >>"$RB/tampered/kaptyorka-secure-setup.pyz"
+cp "$RB/good/"* "$RB/otherkey/"; rm -f "$RB/otherkey/release.manifest.sig"
+lim 30 ssh-keygen -q -Y sign -f "$RB/otherkey.k" -n kaptyorka-release "$RB/otherkey/release.manifest" </dev/null >>"$LOG" 2>&1
+cat >"$RB/hub.py" <<'EOF'
+import hashlib, http.server, os, ssl, sys
+port, rb, code = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+pre = "/i/%s/release/" % hashlib.sha256(("kaptyorka-release:" + code).encode()).hexdigest()
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        with open(rb + "/hub.log", "a") as f:
+            f.write(self.path + "\n")
+        name = self.path[len(pre):] if self.path.startswith(pre) else ""
+        d = open(rb + "/serve").read().strip()
+        if name not in ("kaptyorka-secure-setup.pyz", "release.manifest", "release.manifest.sig"):
+            self.send_response(404); self.end_headers(); return
+        data = open(os.path.join(rb, d, name), "rb").read()
+        self.send_response(200); self.send_header("Content-Length", str(len(data))); self.end_headers()
+        self.wfile.write(data)
+    def log_message(self, *a):
+        pass
+s = http.server.ThreadingHTTPServer(("127.0.0.1", port), H)
+c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain(rb + "/hub.pem", rb + "/hub.key")
+s.socket = c.wrap_socket(s.socket, server_side=True)
+s.serve_forever()
+EOF
+CODE=KapciReadmeCode0123456; RBLINK="https://127.0.0.1:38444/i/$CODE#sha256=$FP"
+echo good >"$RB/serve"
+(tmo 220 "$PY" -I "$RB/hub.py" 38444 "$RB" "$CODE" >>"$LOG" 2>&1 &)
+for i in 1 2 3 4 5 6 7 8 9 10; do curl -sk -o /dev/null https://127.0.0.1:38444/ && break; sleep 1; done
+readme_block() { # tag served-folder key-file: the lines with the link and the key put in, run as the person in zsh
+  local d=/private/tmp/kapci-readme-$1
+  rm -rf "$d"; mkdir -p "$d"; chown "$P" "$d"; echo "$2" >"$RB/serve"
+  "$PY" -I -c 'import sys; b, link, key, out = sys.argv[1:5]; q = chr(39)
+lines = ["KEY=" + q + key + q if c.startswith("KEY=" + q) else c.replace("<link>", link) for c in open(b).read().splitlines()]
+open(out, "w").write("\n".join(lines) + "\n")' "$RB/block.txt" "$RBLINK" "$(cut -d' ' -f1,2 "$3")" "$d/lines.sh"
+  as_person_to "$RB/$1.out" "cd $d && . ./lines.sh" 60; echo "rc=$?" >>"$RB/$1.out"
+}
+readme_block good good "$RB/key.pub"
+o=$(cat "$RB/good.out"); ran=$(cat /private/tmp/kapci-readme-good/installer-ran.txt 2>/dev/null)
+log "README lines, good" "$o / $ran"
+check README-MAC-BLOCK "the README's lines verify the signed installer and run it as root with python.org's Python" \
+  "$(has "$o" 'Good "kaptyorka-release" signature' && has "$o" 'stand-in installer ran' && has "$o" 'rc=0' \
+     && has "$ran" "uid=0 exe=/Library/Frameworks/Python.framework/Versions/" && has "$ran" "args=install --personal $RBLINK" \
+     && ! grep -q "$CODE" "$RB/hub.log" && echo 0 || echo 1)" "$(printf '%s' "$o" | tail -4) | $ran"
+# what a laptop installed by these lines keeps as its Python (sys.executable): the same path the real
+# install below is given with --python, so every row after it runs on what a teammate's Mac has
+check README-MAC-BLOCK-SAME-PYTHON "the lines' Python is KAP_PY" "$(has "$ran" "exe=$PY args=" && echo 0 || echo 1)" "$ran (KAP_PY=$PY)"
+readme_block tampered tampered "$RB/key.pub"
+o=$(cat "$RB/tampered.out")
+log "README lines, tampered" "$o"
+check README-MAC-BLOCK-TAMPERED "a changed installer (good signature, other hash): nothing runs" \
+  "$(has "$o" 'Good "kaptyorka-release" signature' && ! has "$o" 'rc=0' && [ ! -e /private/tmp/kapci-readme-tampered/installer-ran.txt ] && echo 0 || echo 1)" \
+  "$(printf '%s' "$o" | tail -3)"
+readme_block otherkey otherkey "$RB/key.pub"
+o=$(cat "$RB/otherkey.out")
+log "README lines, another key" "$o"
+check README-MAC-BLOCK-OTHER-KEY "signed with another key: refused, nothing runs" \
+  "$(! has "$o" 'Good "kaptyorka-release"' && ! has "$o" 'rc=0' && [ ! -e /private/tmp/kapci-readme-otherkey/installer-ran.txt ] && echo 0 || echo 1)" \
+  "$(printf '%s' "$o" | tail -3)"
+pkill -f "$RB/hub.py" >/dev/null 2>&1; rm -rf /private/tmp/kapci-readme-*
 
 echo "== the person's canaries (the wall kit's)"
 step canaries 120

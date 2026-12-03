@@ -207,7 +207,7 @@ EOF
 link=$(cat "$1"); key=$(cat "$2"); shift 2
 python3 -I -c 'import sys; link, key, extra = sys.argv[1:4]
 cmds = [c for c in open("/etc/kaptest/readme.cmds").read().splitlines() if c.strip()]
-out = [c.replace("<link>", link).replace("ssh-ed25519 REPLACE-WITH-THE-RELEASE-PUBLIC-KEY", key) for c in cmds]
+q = chr(39); out = ["KEY=" + q + key + q if c.startswith("KEY=" + q) else c.replace("<link>", link) for c in cmds]
 out[-1] += " " + extra
 open("/root/boot.run", "w").write("\n".join(out) + "\n")' "$link" "$key" "$*"
 rm -rf /home/alice/Downloads/boot && mkdir -p /home/alice/Downloads/boot && cd /home/alice/Downloads/boot && bash /root/boot.run
@@ -218,7 +218,7 @@ EOF
 #!/bin/bash
 curl() { printf '%s\n' "$@"; }
 LINK=$(cat /etc/kaptest/link-invite)
-eval "$(grep 'curl -fksS' /etc/kaptest/readme.cmds)"
+eval "$(grep -e '^if ' -e 'curl -fksS' /etc/kaptest/readme.cmds)"
 EOF
   chmod 700 /root/m2
   t "S6-0 setup" "ssh-keygen, certificate, the signed releases built on the host" \
@@ -275,9 +275,9 @@ boot)
   # unused <file with a code>: 1 while that invite is not used
   printf '#!/bin/bash\n%s /root/q.py "SELECT used_at IS NULL FROM invites WHERE code='"'"'$(cat /etc/kaptest/$1)'"'"'"\n' "$HUBPY" > /root/unused
   chmod 700 /root/unused
-  t "B-0 the README's install lines: link, key, download from the hub, signers, then verify && hash && install" \
-    "five lines as written" 're:^rc=0 LINK=[^ ]+ KEY=[^ ]+ B=[^ ]+ echo ssh-keygen ok$' \
-    "awk '{printf \"%s \", \$1}' /etc/kaptest/readme.cmds; tail -1 /etc/kaptest/readme.cmds | grep -q '^ssh-keygen -Y verify -f release.signers -I kaptyorka-release -n kaptyorka-release -s release.manifest.sig < release.manifest && grep -qx .* && sudo python3 -I kaptyorka-secure-setup.pyz install --personal \"\$LINK\"\$' && echo ok"
+  t "B-0 the README's install lines: link, key, Linux or Mac tools, download from the hub, signers, then verify && hash && install" \
+    "six lines as written" 're:^rc=0 LINK=[^ ]+ KEY=[^ ]+ if B=[^ ]+ echo ssh-keygen ok$' \
+    "awk '{printf \"%s \", \$1}' /etc/kaptest/readme.cmds; tail -1 /etc/kaptest/readme.cmds | grep -q '^ssh-keygen -Y verify -f release.signers -I kaptyorka-release -n kaptyorka-release -s release.manifest.sig < release.manifest && grep -qx .* && sudo \"\$PY\" -I kaptyorka-secure-setup.pyz install --personal \"\$LINK\"\$' && echo ok"
   t "RT6-M2 the README's download line, curl stubbed: it asks for the download value, the code is in no URL" \
     "three URLs with the value; no code" \
     "re:^rc=0 (https://127\\.0\\.0\\.1:8443/i/$(dv "$(cat /etc/kaptest/invite)")/release/[a-z.-]+ ){3}nocode\$" \
