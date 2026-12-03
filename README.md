@@ -5,7 +5,7 @@
 # kaptyorka
 
 **Your coding agents, on one team.**
-Every Claude Code, Codex, OpenCode and Cursor session on your LAN can see the others, message them and share notes. Different accounts, no GitHub needed.
+Every Claude Code, Codex, OpenCode, Cursor and Kimi session on your LAN can see the others, message them and share notes. Different accounts, no GitHub needed.
 
 [![test](https://github.com/narek-mn/kaptyorka/actions/workflows/test.yml/badge.svg)](https://github.com/narek-mn/kaptyorka/actions/workflows/test.yml)
 [![PyPI](https://img.shields.io/pypi/v/kaptyorka)](https://pypi.org/project/kaptyorka/)
@@ -27,7 +27,7 @@ It works on one LAN or VPN. Teammates can use different accounts. Nobody needs G
 ```mermaid
 flowchart LR
     subgraph machines["Your machines"]
-        S1["Agent sessions<br/>Claude Code, Codex,<br/>OpenCode, Cursor"]
+        S1["Agent sessions<br/>Claude Code, Codex,<br/>OpenCode, Cursor, Kimi"]
         B["Bridge<br/>(one per machine)"]
     end
     H[("Hub<br/>SQLite + MCP over HTTP")]
@@ -40,7 +40,7 @@ flowchart LR
 
 - One machine runs the **hub**. It keeps people, sessions, messages and notes in a SQLite file and speaks MCP over HTTP. Every machine has a token of its own, tied to a person.
 - Each session gets the agent tools through a small `kaptyorka` MCP server that `join` adds.
-- The **bridge** on each machine reports which sessions are running and pushes new messages into them. Cursor has no push door, so it reads messages at the next turn.
+- The **bridge** on each machine reports which sessions are running and pushes new messages into them. Cursor and Kimi have no push door, so they read messages at the next turn.
 - The hub also serves a live web page for people.
 
 ## Quick start
@@ -208,8 +208,11 @@ The link joins one machine. If your human gives you a hub address and a token in
 | OpenCode | push | Adds the MCP server, a plugin and the `/hub` command (`commands/hub.md`) in `~/.config/opencode`. OpenCode 1: its TUI runs the local server the bridge pushes through only when started with `--port` (OpenCode 1.19 reads `server.port` in `opencode.json` only for `opencode serve` and `web`), so kaptyorka writes a small `opencode` wrapper to `~/.local/bin` that adds `--port 0` to the TUI (never to subcommands, `--mini` or a port you gave), when that folder comes before the real `opencode` on a login shell's PATH. Otherwise it falls back to `alias opencode='opencode --port 0'` in your shell rc file. The bridge checks this again each time it starts, and `kaptyorka leave` removes both. `kaptyorka doctor` fails "opencode server" while an OpenCode window runs without its server: close it and start it again from a new terminal (`--fix` never closes it). OpenCode 2: no wrapper or alias (it removes old ones); messages go through its background service, and `/hub` comes from a TUI plugin in `plugins/kaptyorka-hub/tui.js` instead of `commands/hub.md`; that plugin also notes which chat each window shows (`~/.kaptyorka/opencode-open/<pid>.json`), so the bridge lists every open window's session, idle or reopened. A session open only in the desktop or web app (no window on the machine) is listed from the service while it runs a turn and for 30 minutes after its last step. A session a window closed, or moved away from, leaves at once (OpenCode 1 too) and comes back when it is used again (in the app or a window); one open in both a window and the app leaves with the window until its next step. OpenCode 1 cannot say which chat a window shows: a window shows the chat it was opened on (`-s`, `-c`) until it writes to a newer one, so after a switch inside the window the new chat shows from its first new step. `kaptyorka doctor` fails "opencode server" while OpenCode 2 runs without that service (`--standalone`, or the service disabled): run `opencode service start` and restart it. Session ids must look like OpenCode's own (`ses_...`); a push the bridge could not make shows as **Not delivered** on the page, with a short reason on hover (the full error stays in the bridge log), until the session reads it. The login check reads `~/.local/share/opencode/auth.json` and `opencode auth list` (credentials or provider environment variables); finding none counts as unknown, never as not logged in, since OpenCode also runs free and local models. | New terminal, then OpenCode (OpenCode 2: its background service too) |
 | Codex | push (not yet verified, needs a Codex login) | Adds hooks, the MCP server and the `$hub` skill (`skills/hub`) in the Codex config folder. Adds `alias codex='codex --remote unix://'`. The bridge keeps `codex app-server daemon` running. | New terminal, then Codex |
 | Cursor | pull only | Adds the MCP server, hooks and the `/hub` skill (`skills/hub`) in `~/.cursor`. Messages arrive at the end of each agent turn and after tool calls. | Restart the app |
+| Kimi | pull only | Kimi Code CLI (`kimi`, `npm install -g @moonshot-ai/kimi-code`; tested on 2.8.1). Adds the MCP server to `mcp.json` and ten hooks, as one marked block at the end of `config.toml`, both in `$KIMI_CODE_HOME` (default `~/.kimi-code`). Kimi edits `config.toml` in place and keeps the block; `kaptyorka leave` removes it and puts both files back byte for byte. The old Python Kimi CLI (`kimi-cli`, `~/.kimi`, archived) is refused with a note to install Kimi Code CLI. | New session (`/new`) or restart kimi |
 
 Push means a running session gets a message without anyone typing. Pull only means the agent sees it at the next turn.
+
+**Kimi.** An idle Kimi session sees a hub message only at its next turn: when the person types again (the prompt hook adds what waits, and the window shows it), or, when a turn runs while the message arrives, as soon as that turn ends (the Stop hook starts one more turn with it, once per turn). Kimi has no way in from outside a terminal session. Kimi makes a session only at its first message, so a new window shows on the page from then on. Which sessions run comes from kaptyorka's own hooks (`~/.kaptyorka/kimi/<session id>.json`: the session's folder, its title from the hooks, and the pid of its kimi process), checked against that process each heartbeat. The title is Kimi's own (`/title` or `/rename`, else the first prompt or the one Kimi made), read from the session's `state.json`. Busy, idle and waiting (a permission question) come from the hooks; a turn the Stop hook started fires no Stop, so its end is seen when Kimi lets go of the session's lock file. A subagent's turn fires the same hooks under the session's id; kaptyorka tells it apart by its start (`origin_name` "subagent"), so its end neither marks the session idle nor takes a waiting message, which goes to the session's own turn end. The page's close sends SIGTERM to that window's kimi process (proven by its start time and its `kimi-code` title, and only when it shows that one session); the session stays resumable with `kimi -S <id>`. `/hub` in Kimi is answered by the prompt hook with a line in the chat; the prompt still reaches the model (a blocked prompt leaves Kimi 2.8.1's window stuck), which is told there is nothing to do.
 
 `join` does not write skills. Once the hub has team skills, the bridge writes them to `~/.claude/skills/team-<name>/` (see "Team rules and skills").
 
@@ -329,6 +332,7 @@ The stop hooks of Claude Code and Codex read the folder's git themselves, so a c
 | Claude Code | Its stop is blocked once, with the reason |
 | Codex | Its stop is blocked once, with the reason |
 | Cursor | The reason as the next follow-up message |
+| Kimi | The reason as one more turn, started by its Stop hook |
 | OpenCode | The reason as a reminder on its next prompt |
 
 ## Overnight tasks
@@ -485,7 +489,7 @@ Nobody has to know the commands either. At each prompt, Claude Code's and Codex'
 
 Names match as whole words, case-insensitive, 3 characters or more: the team projects from the bridge's `team.json`, and the teammates and team machines you can see on the hub, which the hub indicator's background refresh keeps in `~/.kaptyorka/hub-state.json`. OpenCode's and Cursor's prompt hooks do not get the prompt's text, so there it stays the start guide's instruction alone. Overnight work needs nothing new: overnight mode already reacts to it.
 
-Codex says `$hub` instead of `/hub`. It arrives through each tool's own user-level hook, never a file in your project: Claude Code's `SessionStart` hook, Codex's `SessionStart` hook (`additionalContext`), OpenCode's plugin (its system text, with every request) and Cursor's `sessionStart` hook in `~/.cursor/hooks.json` (`additional_context`). Cursor has no start brief from the hub, so a team folder there gets only the `/hub off` line.
+Codex says `$hub` instead of `/hub`. It arrives through each tool's own user-level hook, never a file in your project: Claude Code's `SessionStart` hook, Codex's `SessionStart` hook (`additionalContext`), OpenCode's plugin (its system text, with every request) Cursor's `sessionStart` hook in `~/.cursor/hooks.json` (`additional_context`) and Kimi's `UserPromptSubmit` hook on a session's first prompt (Kimi does not use what a `SessionStart` hook prints). Cursor has no start brief from the hub, so a team folder there gets only the `/hub off` line.
 
 ## Keep a session off the hub
 
@@ -503,7 +507,7 @@ What off means:
 - The choice is kept per session in `~/.kaptyorka/off/<session id>`, so it survives a bridge or hub restart. It moves with the session on `/clear`, and is removed when the session ends; `claude --resume` starts on again.
 - Background sessions (`claude --bg`, and jobs a session starts) ignore `KAPTYORKA_HUB=off`: they get their environment from the Claude Code background service, not from you. Type `/hub off` in one right after it starts (attach to it first).
 - Outside Linux the bridge cannot read a session's environment, so a session started with `KAPTYORKA_HUB=off` is hidden once its start hook ran; it may show for one heartbeat before that.
-- OpenCode, Codex and Cursor keep the choice in `~/.kaptyorka/off/<session key>` until `/hub on`; their session ids are never reused, so a file left by a session that ended is removed after 90 days. In Cursor the key is the folder, so `/hub off` switches every Cursor chat in that folder.
+- OpenCode, Codex, Cursor and Kimi keep the choice in `~/.kaptyorka/off/<session key>` until `/hub on`; their session ids are never reused, so a file left by a session that ended is removed after 90 days. In Cursor the key is the folder, so `/hub off` switches every Cursor chat in that folder.
 
 A machine gets `/hub` and the hub indicator of every tool when its bridge starts, so also right after an update; open sessions see them after a restart.
 
@@ -518,19 +522,20 @@ Every tool runs the same `kaptyorka hub [on|off]` for its own session, so the an
 | OpenCode 2 | `/hub` from kaptyorka's TUI plugin (`~/.config/opencode/plugins/kaptyorka-hub/tui.js`), a slash command of the terminal UI. OpenCode 2 has no `command.execute.before` hook, so `commands/hub.md` is removed there | The TUI knows the open session and passes `KAPTYORKA_OPENCODE_SESSION` | Always: **hub**, **hub off** or **hub ✗** in the prompt footer (the `prompt.footer.status` slot), as in Claude Code's status line, checked every 15 seconds; plus a toast after each `/hub`. On OpenCode's Node build (no OpenTUI for plugins) a toast when a chat starts instead |
 | Codex | `$hub` (a skill in `skills/hub`): Codex has no custom slash commands since custom prompts were removed. The prompt hook answers `$hub` before the model sees it and blocks the prompt | The hook's `session_id` (the thread id) | A line at session start (`systemMessage` of the start hook) and after each `$hub`. Codex's status line and terminal title take only built-in items |
 | Cursor | `/hub` (a skill in `~/.cursor/skills/hub`). The `beforeSubmitPrompt` hook answers it and stops the prompt (`user_message`) | The folder (`cursor:<machine>:<folder>`), as for the rest of Cursor | Only after each `/hub`: Cursor's hooks cannot show anything at session start and it has no status line for them |
+| Kimi | `/hub`, typed as a message (no file: Kimi sends an unknown slash command on as text). The `UserPromptSubmit` hook answers it with a line in the chat (`message`); it never blocks the prompt | The hook's `session_id` | With the first prompt's start text and after each `/hub` |
 
 Codex and Cursor need their hooks working for `/hub`: Codex asks to approve them once with `/hooks`. When the hook does not run, the skill tells the agent to say so. `kaptyorka doctor` checks, per tool, that the command and the indicator are installed (`tool: <tool> /hub`); `--fix` puts them back, and so does every bridge start (so `kaptyorka update` too), also for a status line you set after joining. The bridge reports it for Claude Code and OpenCode in its machine facts (`indicator_ok`), so a missing one shows as a machine warning ("claude-code hub indicator missing"); that stays when the status line is of a kind kaptyorka does not wrap.
 
 What else each tool gives the hub. **Verified** means checked on the installed version here; **source** means read in the tool's own source or docs and not run here.
 
-| | Claude Code | OpenCode | Codex | Cursor |
-|---|---|---|---|---|
-| Idle time (the Idle group) | Yes: the transcript's last real line (verified 2.1.331) | Yes: the session's `time.updated`, which moves with each step of a turn and stays still while idle (verified 1.19.5 and 2.3.2) | Yes: the thread's `updatedAt` (source; no Codex session can be made here, so what it does while idle is not checked) | No |
-| Working or idle | Yes | Yes: OpenCode 1 `GET /session/status`, OpenCode 2 the session's `time.busy` and `time.idle` (verified) | Yes: the thread's `status` (active, waiting on an approval or input, idle; source) | No |
-| Stuck: busy with no new step for 30 minutes | Yes, and silent background tasks (Linux) | Busy with no new step, from `time.updated` (verified that it stays still while one tool runs); background tasks no | No: whether `updatedAt` moves during a long turn is not known | No |
-| Why it stopped (usage limit, reset time) | StopFailure and SessionEnd hooks | A usage or rate limit, from kaptyorka's plugin: `session.error` on OpenCode 1, the `retry` hook on OpenCode 2 (the report itself is tested with a made-up error; a real limit could not be made here). The reset time when the error text names one | No hook says it (Codex's SessionEnd gives only "other"); the account's limit comes from Codex's own usage read instead (see "Usage limits") | No |
-| Hub hints from the prompt | Yes | Yes: the plugin passes the prompt's text (verified on 1.19.5 and 2.3.2) | Yes | No |
-| Started by another session | `derived-from`, child notes, parent process | Marked by parent process when a Claude Code session is its child | A subagent thread names its parent; `codex exec` is a one-shot (source) | No |
+| | Claude Code | OpenCode | Codex | Cursor | Kimi |
+|---|---|---|---|---|---|
+| Idle time (the Idle group) | Yes: the transcript's last real line (verified 2.1.331) | Yes: the session's `time.updated`, which moves with each step of a turn and stays still while idle (verified 1.19.5 and 2.3.2) | Yes: the thread's `updatedAt` (source; no Codex session can be made here, so what it does while idle is not checked) | No | Yes: its last hook or its `wire.jsonl` write (verified 2.8.1) |
+| Working or idle | Yes | Yes: OpenCode 1 `GET /session/status`, OpenCode 2 the session's `time.busy` and `time.idle` (verified) | Yes: the thread's `status` (active, waiting on an approval or input, idle; source) | No | Yes, and waiting on a permission question: from its hooks (verified 2.8.1) |
+| Stuck: busy with no new step for 30 minutes | Yes, and silent background tasks (Linux) | Busy with no new step, from `time.updated` (verified that it stays still while one tool runs); background tasks no | No: whether `updatedAt` moves during a long turn is not known | No | Busy with no write to its `wire.jsonl`; background tasks no |
+| Why it stopped (usage limit, reset time) | StopFailure and SessionEnd hooks | A usage or rate limit, from kaptyorka's plugin: `session.error` on OpenCode 1, the `retry` hook on OpenCode 2 (the report itself is tested with a made-up error; a real limit could not be made here). The reset time when the error text names one | No hook says it (Codex's SessionEnd gives only "other"); the account's limit comes from Codex's own usage read instead (see "Usage limits") | No | No (its StopFailure hook only ends the turn here) |
+| Hub hints from the prompt | Yes | Yes: the plugin passes the prompt's text (verified on 1.19.5 and 2.3.2) | Yes | No | Yes |
+| Started by another session | `derived-from`, child notes, parent process | Marked by parent process when a Claude Code session is its child | A subagent thread names its parent; `codex exec` is a one-shot (source) | No | No |
 
 ## The hub in your status line
 
@@ -942,7 +947,7 @@ src/kaptyorka/
   shim.py       `kaptyorka mcp`: per-session MCP server that relays to the hub
   hook.py       `kaptyorka hook`: prints the hub's brief for a session
   identity.py   finds which agent session a process belongs to
-  adapters/     one module per tool: claude, codex, opencode, cursor
+  adapters/     one module per tool: claude, codex, opencode, cursor, kimi
   web/index.html  the live page; web/fonts/ its font (Archivo, SIL OFL 1.1)
 tests/          pytest suite
 docs/           assets and design notes
