@@ -141,6 +141,10 @@ class World:
                     "XDG_CACHE_HOME": str(self.home / ".cache"),
                     "KAPTYORKA_HOME": str(self.home / ".kaptyorka"),
                     "KAPTYORKA_SKIP_SERVICE": "1",
+                    # OpenCode's first start in a config folder with plugins npm-installs their
+                    # package (1.19.5), and npm's audit step there held GET /session for 80-200 s
+                    # (8 s without it): the sandbox is always a first start
+                    "npm_config_audit": "false",
                     # the wrapper join writes for OpenCode 1 comes first, as on a real machine
                     "PATH": f"{self.home / '.local/bin'}:{root / 'bin'}:{os.environ.get('PATH', '')}"}
         self.sock = f"kap-oc-{os.getpid()}-{int(time.time())}"
@@ -308,19 +312,36 @@ class World:
             status, made = self.oc("POST", "/api/session", {"location": {"directory": d}, "title": title})
             assert status == 200, made
             return made["data"]["id"]
-        port = free_port()  # V1: a short-lived `opencode serve`, then only the windows' servers
-        p = self.spawn(f"serve-{port}", ["opencode", "serve", "--port", str(port)], self.home)
+        p, url = self._serve(60)  # V1: a short-lived `opencode serve`, then only the windows' servers
         try:
-            url = f"http://127.0.0.1:{port}"
-            wait("opencode serve", 60, lambda: call(url + "/session")[0] == 200,
-                 lambda: self.log(f"serve-{port}"))
             status, made = call(url + "/session?" + urllib.parse.urlencode({"directory": d}),
                                 "POST", {"title": title})
             assert status == 200, made
             return made["id"]
         finally:
-            os.killpg(p.pid, signal.SIGTERM)
+            self._end(p)
+
+    def _serve(self, seconds):
+        """V1: an `opencode serve` on a free port, once it answers GET /session: (process, url)."""
+        port = free_port()
+        name = f"serve-{port}"
+        p = self.spawn(name, ["opencode", "serve", "--port", str(port)], self.home)
+        url = f"http://127.0.0.1:{port}"
+        try:
+            wait("opencode serve", seconds, lambda: call(url + "/session")[0] == 200,
+                 lambda: self.log(name))
+        except BaseException:
+            self._end(p)
+            raise
+        return p, url
+
+    def _end(self, p):
+        os.killpg(p.pid, signal.SIGTERM)
+        try:
             p.wait(10)
+        except subprocess.TimeoutExpired:  # what it is busy with is OpenCode's, not ours
+            os.killpg(p.pid, signal.SIGKILL)
+            p.wait(5)
 
     def rename(self, sid, title, window=None):
         if V2:
