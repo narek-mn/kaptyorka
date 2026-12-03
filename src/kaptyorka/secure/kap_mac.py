@@ -214,7 +214,12 @@ def box_profile(box: str, person: str, proxy_port: int, darwin_dir: str = "", ex
     OpenCode port (bind, accept, connect: that one port only; its "localhost" also lets 0.0.0.0
     through, so pf_rules is the address wall); no clipboard, screen
     or Apple Events; processes and signals only inside the same sandbox. dev_app: the one Xcode
-    app in /Applications the developer tools come from (developer_app), read-only."""
+    app in /Applications the developer tools come from (developer_app), read-only. No rule names
+    JIT memory: Claude Code and OpenCode (Bun) run under it; Kimi Code (a Node single-executable)
+    is tried by tests/mac-box/run.sh (KIMI-REAL-VERSION, KIMI-REAL-TURN). Kimi's managed policy
+    folder is system-wide on macOS (/Library/Application Support/Kimi/Code), so the box has none
+    there: its hooks come from its own config.toml (kap_box_exec.kimi_hooks), its MCP list is
+    locked (kc.LOCKED_FILES)."""
     kc.check_box(box)
     kc.check_person(person)
     if not isinstance(proxy_port, int) or not 1024 < proxy_port < 65536:

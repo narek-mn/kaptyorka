@@ -47,7 +47,7 @@ USAGE = """hubchat: share folders with your team. Team chats run in a separate, 
   hubchat list               your team folders, and a check that every wall is in place
   hubchat remove <folder>    make a team folder personal again
 
-Then cd into a team folder and run claude, codex, opencode or cursor-agent as usual.
+Then cd into a team folder and run claude, codex, opencode, cursor-agent or kimi as usual.
 
 Options for add:
   --name NAME   use another name for the team folder
@@ -59,7 +59,7 @@ Rarely needed:
   hubchat token-rotate       give the box a new Claude token (if a team chat may have leaked it)"""
 SHORT = {"add": "hubchat add <folder>   or   hubchat add <git URL>", "remove": "hubchat remove <folder or name>",
          "list": "hubchat list", "token-rotate": "hubchat token-rotate",
-         "update-tools": "hubchat update-tools [claude] [codex] [opencode] [cursor-agent]"}
+         "update-tools": "hubchat update-tools [claude] [codex] [opencode] [cursor-agent] [kimi]"}
 
 
 def ask(question: str) -> bool:
@@ -206,10 +206,10 @@ def check_source(person: str, path: str):
     return real, pfd, fd, st
 
 
-COVERED = ("  Note: tool settings in it, at any depth (.claude, .codex, .cursor, .opencode, .vscode, .mcp.json,",
-           "  .envrc, and git's .git/config, .git/hooks and others) look empty to you, so your own tools and",
-           "  your own git never load what team chats wrote. To change them, ask a team chat. git typed here",
-           "  runs in the box: never add this folder to git's safe.directory.")
+COVERED = ("  Note: tool settings in it, at any depth (.claude, .codex, .cursor, .opencode, .kimi-code, .agents,",
+           "  .vscode, .mcp.json, .envrc, and git's .git/config, .git/hooks and others) look empty to you,",
+           "  so your own tools and your own git never load what team chats wrote. To change them, ask a team",
+           "  chat. git typed here runs in the box: never add this folder to git's safe.directory.")
 
 
 def add_folder(person: str, path: str, name: str, separate: bool, yes: bool, force: bool = False) -> None:
@@ -287,7 +287,7 @@ def add_folder(person: str, path: str, name: str, separate: bool, yes: bool, for
         notes.append(f"removed set-user-id bits from {len(rep.stripped)} file(s)")
     kr.say(f"{name} is now a team folder{' in its own box' if separate else ''}.",
            f"  your shortcut: {real} -> {view}",
-           f"  Next: cd {real} and run claude, codex, opencode or cursor-agent as usual.",
+           f"  Next: cd {real} and run claude, codex, opencode, cursor-agent or kimi as usual.",
            "  They start in the team box.", *[f"  {n}" for n in notes], *COVERED)
     warn_all(person)
 
@@ -358,7 +358,7 @@ def add_git(person: str, url: str, name: str, separate: bool) -> None:
     kr.say(f"{name} is now a team folder, cloned inside the box{' (its own box)' if separate else ''}.",
            f"  your shortcut: {os.path.join(here, name)} -> {view}",
            f"  the box may now reach {host}{':22' if port == 22 else ''}.",
-           f"  Next: cd {os.path.join(here, name)} and run claude, codex, opencode or cursor-agent as usual.",
+           f"  Next: cd {os.path.join(here, name)} and run claude, codex, opencode, cursor-agent or kimi as usual.",
            *COVERED)
     warn_all(person)
 
@@ -559,7 +559,8 @@ def list_all(person: str) -> None:
             kr.say("    Claude Code sign-in: none")
         home = kc.box_home(box)
         for tool, p in (("Codex", "state/codex/auth.json"), ("Cursor", ".cursor/auth.json"),
-                        ("OpenCode", "state/opencode/data/opencode/auth.json")):
+                        ("OpenCode", "state/opencode/data/opencode/auth.json"),
+                        ("Kimi", "state/kimi/credentials/kimi-code.json")):
             kr.say(f"    {tool} sign-in: {'yes' if os.path.exists(f'{home}/{p}') else 'none'}")
         try:
             key = open(f"{home}/.ssh/id_ed25519.pub").read().split()

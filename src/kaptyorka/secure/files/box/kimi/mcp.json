@@ -1,0 +1,1 @@
+{"mcpServers": {"kaptyorka": {"command": "/usr/bin/python3", "args": ["-I", "/opt/kaptyorka/box/current/helper.py", "mcp"], "deferred": false}}}

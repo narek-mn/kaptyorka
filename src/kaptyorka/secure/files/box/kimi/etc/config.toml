@@ -1,0 +1,45 @@
+# Kimi Code's managed configuration for every box chat (secure design v2, 5.2), bound read-only
+# at /etc/kimi/code/config.toml inside the box (Linux). Read by Kimi Code 2.9 and later
+# (moonshotai.github.io/kimi-code/en/configuration/managed-policy); 2.8.1 has no managed
+# layer and runs the same hooks from the box's own config.toml (box-exec writes them there).
+# Managed [[hooks]] "run before user and plugin hooks, and users cannot disable them".
+telemetry = false
+
+[workspace]
+# a team folder's own .kimi-code/mcp.json and local.toml load only after the person trusts it
+require_trust = true
+
+[[hooks]]
+event = "SessionStart"
+command = "/usr/bin/python3 -I /opt/kaptyorka/box/current/helper.py hook kimi SessionStart"
+timeout = 15
+
+[[hooks]]
+event = "UserPromptSubmit"
+command = "/usr/bin/python3 -I /opt/kaptyorka/box/current/helper.py hook kimi UserPromptSubmit"
+timeout = 15
+
+[[hooks]]
+event = "TurnStarted"
+command = "/usr/bin/python3 -I /opt/kaptyorka/box/current/helper.py hook kimi TurnStarted"
+timeout = 15
+
+[[hooks]]
+event = "Stop"
+command = "/usr/bin/python3 -I /opt/kaptyorka/box/current/helper.py hook kimi Stop"
+timeout = 15
+
+[[hooks]]
+event = "Interrupt"
+command = "/usr/bin/python3 -I /opt/kaptyorka/box/current/helper.py hook kimi Interrupt"
+timeout = 15
+
+[[hooks]]
+event = "StopFailure"
+command = "/usr/bin/python3 -I /opt/kaptyorka/box/current/helper.py hook kimi StopFailure"
+timeout = 15
+
+[[hooks]]
+event = "SessionEnd"
+command = "/usr/bin/python3 -I /opt/kaptyorka/box/current/helper.py hook kimi SessionEnd"
+timeout = 15

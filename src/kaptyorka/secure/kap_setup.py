@@ -5,7 +5,7 @@ builds it; the GitHub release carries it):
   sudo python3 -I kaptyorka-secure-setup.pyz install --personal '<invite link>'
 
   install --personal '<https invite link>' [--name NAME] [--person NAME] [--claude-token-file FILE]
-          [--runtime-max 7d] [--tools claude,codex,opencode,cursor-agent|none]
+          [--runtime-max 7d] [--tools claude,codex,opencode,cursor-agent,kimi|none]
   rejoin '<new https invite link>' [--name NAME]   (a new certificate, address or device)
   repair                                          (every file, unit and rule written again)
   update-tools [claude codex=0.172.0 ...]          (the box's tools from their vendors)
@@ -154,9 +154,9 @@ def preflight(person: str):
            if os.path.lexists(pw.pw_dir + p)]
     for rc in (".bashrc", ".zshrc", ".bash_aliases", ".profile", ".config/fish/config.fish"):
         text = _read_nofollow(f"{pw.pw_dir}/{rc}")
-        if re.search(r"^\s*(alias\s+(claude|codex|opencode|cursor-agent|git)=|(function\s+)?(claude|codex|opencode|cursor-agent)\s*\(\))",
+        if re.search(r"^\s*(alias\s+(claude|codex|opencode|cursor-agent|kimi|git)=|(function\s+)?(claude|codex|opencode|cursor-agent|kimi)\s*\(\))",
                      text, re.M):
-            stop.append(f"{pw.pw_dir}/{rc} defines its own claude/codex/opencode/cursor-agent; it would win "
+            stop.append(f"{pw.pw_dir}/{rc} defines its own claude/codex/opencode/cursor-agent/kimi; it would win "
                         "over the launcher: remove it first")
         if "kaptyorka" in text:
             old.append(f"~/{rc} mentions kaptyorka")
@@ -205,7 +205,7 @@ def install_code(ver: str) -> None:
     kr.write_file(kc.HIDE_FILE, "", 0o444)
     kr.write_file(kc.HIDE_JSON, "{}\n", 0o444)
     kr.mkdir(kc.SHIMS, 0o755)
-    for tool in ("claude", "opencode", "codex", "cursor-agent"):
+    for tool in ("claude", "opencode", "codex", "cursor-agent", "kimi"):
         kr.write_file(f"{kc.SHIMS}/{tool}", f"#!/bin/sh\n# kaptyorka: {tool} through the launcher (a team folder: the box)\n"
                                             f"exec {kc.LIBEXEC}/launch {tool} \"$@\"\n", 0o755)
     kr.mkdir(kc.OPT, 0o755)
@@ -286,7 +286,7 @@ def install_etc(ver: str) -> None:
     kr.mkdir(kc.ETC, 0o755)
     kr.write_file(f"{kc.ETC}/version", ver + "\n")
     for d in ("box", "box/claude", "box/codex", "box/opencode", "box/opencode/etc", "box/opencode/etc/plugins",
-              "box/cursor"):
+              "box/cursor", "box/kimi", "box/kimi/etc"):
         kr.mkdir(f"{kc.ETC}/{d}", 0o755)
     for dirpath, dirs, files in os.walk(os.path.join(FILES, "box")):
         rel = os.path.relpath(dirpath, os.path.join(FILES, "box"))
@@ -587,7 +587,7 @@ def choose_tools(a, person: str) -> dict:
     have = kap_tools.detect(pwd.getpwnam(person).pw_dir)
     if sys.stdin.isatty():
         got = input("AI tools for the box, installed by each vendor's own installer (claude, codex, opencode, "
-                    f"cursor-agent; 'none' for none) [{','.join(have) or 'none'}]: ").strip()
+                    f"cursor-agent, kimi; 'none' for none) [{','.join(have) or 'none'}]: ").strip()
         if got:
             return kap_tools.parse_specs(got)
     return {t: "" for t in have}
@@ -735,7 +735,7 @@ def install(a) -> int:
         "     \"Permission denied\" in team folders.",
         "  2. Make a folder a team folder:   hubchat add ~/path/to/folder",
         "     or get a repository as one:    hubchat add <git URL>",
-        "  3. cd into it and run claude, codex, opencode or cursor-agent as usual.",
+        "  3. cd into it and run claude, codex, opencode, cursor-agent or kimi as usual.",
         *([] if v["claude"] else ["  Claude in the box has no token yet: run  claude setup-token  as yourself, then",
                                   "  hubchat token-rotate  and paste it."]),
         *([f"  Delete the token file now: rm {kc.shown(a['--claude-token-file'], 200)}"]
@@ -913,12 +913,12 @@ def remove(a) -> int:
                 except OSError:
                     pass
     say("Removed." if not failed else "Removed, except:", *[f"  {f}" for f in failed],
-        "Open a new terminal (or log out and in): then claude, codex, opencode and cursor-agent are",
+        "Open a new terminal (or log out and in): then claude, codex, opencode, cursor-agent and kimi are",
         "your own again everywhere.",
         *([] if delete_home else ["The box homes (team memory, the box's sign-ins) were kept. To delete them:",
                                   f"  sudo rm -rf {kc.TEAM}"]),
         "Last, end what the box used:",
-        "  - the box's Codex, Cursor and OpenCode sign-ins: on each vendor's account page",
+        "  - the box's Codex, Cursor, OpenCode and Kimi sign-ins: on each vendor's account page",
         "  - the box's SSH key: in your git account",
         "  - this computer on the hub: ask your team admin",
         *kc.REVOKE_CLAUDE_TOKEN)

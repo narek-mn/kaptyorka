@@ -1,4 +1,4 @@
-# Hosts every box may reach: the model providers of the four tools. 'host' means port 443.
+# Hosts every box may reach: the model providers of the five tools. 'host' means port 443.
 # Claude Code, from https://code.claude.com/docs/en/network-config ("Network access requirements"):
 #   api.anthropic.com   "Claude API requests"
 #   claude.ai           "claude.ai account authentication"
@@ -24,6 +24,16 @@ chatgpt.com
 auth.openai.com
 opencode.ai
 models.dev
+# Kimi Code, from its source (packages/oauth/src/region.ts) and docs (configuration/env-vars,
+# providers): the model API and the sign-in, mainland (.com) and global (.ai) accounts, and
+# Moonshot's Open Platform for API keys. Not code.kimi.* (its updates), telemetry-logs.kimi.*
+# or code-rc.kimi.* (Remote Control, a road from outside into the chat).
+api.kimi.com
+auth.kimi.com
+api.kimi.ai
+auth.kimi.ai
+api.moonshot.cn
+api.moonshot.ai
 # Extra hosts (package registries and so on) are yours to add, here, with sudo. Each one is
 # also a road out for team data. A starter list, off:
 # registry.npmjs.org

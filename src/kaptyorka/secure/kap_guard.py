@@ -125,7 +125,7 @@ def watch_boxes(ino: Inotify, boxes) -> None:
         home = kc.box_home(box)
         for d in sorted({os.path.dirname(f"{home}/{rel}") for rel in kc.SIGNIN_FILES}):
             ino.add(d, FILE_EVENTS, "box", box)
-        for d in ("state/opencode", "state/opencode/data", ".config"):    # a sign-in folder made later
+        for d in ("state/opencode", "state/opencode/data", ".config", "state/kimi"):   # a sign-in folder made later
             ino.add(f"{home}/{d}", DIR_EVENTS, "box", box)
 
 

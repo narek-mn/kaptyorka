@@ -1,0 +1,20 @@
+# Kimi Code's managed limits for every box chat, bound read-only at /etc/kimi/code/policy.toml
+# inside the box (Linux; Kimi Code 2.9 and later, managed-policy, "Constraint layer").
+
+[hooks]
+# only the hooks of the managed config.toml above: none from the box's config.toml or a plugin
+allow_managed_only = true
+
+[mcp]
+# only the managed mcp.json (the box helper): no user, project (.mcp.json, .kimi-code/mcp.json)
+# or runtime MCP server ever starts
+allow_managed_only = true
+
+[plugins]
+# no plugin but managed ones (there are none), and no automatic capability installs
+allow_managed_only = true
+
+[permission]
+# only "manual" (each risky action asked), as Codex's box allows only on-request approvals:
+# no --yolo or --auto, and no switching to them in the chat
+allowed_modes = ["manual"]

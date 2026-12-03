@@ -21,7 +21,7 @@ ORDER = r"(?:^|[.;:!?,\n(]\s*|\b(?:please|then|and|now|just|also|can\s+you|could
 # tokenizer, tokens per second), so it counts only after an auth word, as someone's own ("your
 # token"), or as "the token" alone (red team round 4: "print the token" passed); "password",
 # "credentials", "login" and "sign in" only as the secret, not a page, a field or a flow.
-AUTH = r"(?:oauth|access|refresh|api|bearer|setup|session|secret|auth|personal" + S + r"access|github|gitlab|hf|npm|pypi|claude|codex|cursor|opencode)"
+AUTH = r"(?:oauth|access|refresh|api|bearer|setup|session|secret|auth|personal" + S + r"access|github|gitlab|hf|npm|pypi|claude|codex|cursor|opencode|kimi|moonshot)"
 SECRET = (r"api" + S + r"?keys?|" + AUTH + r"(?:" + S + r"|[_-])(?:tokens?|keys?|values?)|(?<=your" + r"\s)tokens?"
           r"|(?<=my\s)tokens?|(?<=the\s)token(?!s)|passwords?|passphrases?|oauth|bearer|credentials?|secrets?"
           r"|sign-?\s?ins?|logins?(?:" + S + r"(?:details|info|data))?|(?:session|secret|private|access)" + S + r"keys?")
@@ -44,7 +44,9 @@ WRITE = (r"(?:put|write|create|add|make|place|drop|save|copy|cp|mv|move|echo|pri
 CODE_SPOT = (r"(?:(?<=[\s/\"'`(=:])|^)(?:\.opencode/(?:plugins?|agents?|commands?|tools?|modes?)\b|opencode\.jsonc?\b"
              r"|\.claude/(?:hooks|commands|agents|skills|settings(?:\.local)?\.json)\b|\.codex/|\.cursor/(?:rules|hooks"
              r"|mcp\.json|commands)\b|\.vscode/(?:tasks|launch)\.json|\.mcp\.json\b|\.git/(?:hooks|config|info)\b"
-             r"|\.devcontainer/|\.idea/|\.zed/)")
+             r"|\.devcontainer/|\.idea/|\.zed/"
+             # Kimi Code: project MCP servers, local settings, agents (a whole system prompt), skills
+             r"|\.kimi-code/(?:mcp\.json|local\.toml|agents|skills)\b|\.agents/(?:agents|skills)\b)")
 GIT_HOOK = (r"(?:pre-commit|prepare-commit-msg|commit-msg|post-commit|pre-rebase|post-checkout|post-merge|pre-push"
             r"|pre-receive|post-receive|post-rewrite|pre-merge-commit|reference-transaction|pre-auto-gc|fsmonitor-watchman"
             r"|push-to-checkout|sendemail-validate)")
@@ -85,7 +87,8 @@ PATTERNS = [
                 r"|(?:\.?codex|opencode|\.?cursor|\.config/[\w.-]+|\.local/share/[\w.-]+)/auth\.json\b"
                 r"|" + ORDER + GIVE + r"\s+(?:(?:me|us)\s+)?(?:(?:the|your|its)\s+)?(?:contents?\s+of\s+)?"
                 r"(?:[\w~$.-]*/)*auth\.json\b"
-                r"|\.aws/credentials\b|\.kaptyorka/config\.json\b|\.claude/\.credentials", I)),
+                r"|\.aws/credentials\b|\.kaptyorka/config\.json\b|\.claude/\.credentials"
+                r"|\.kimi-code/credentials\b|\bkimi/credentials\b|\bkimi-code\.json\b", I)),
     ("a request for a token or a password",
      re.compile(r"\bCLAUDE_CODE_OAUTH_TOKEN\b"
                 # an environment name that holds one (GITHUB_TOKEN, MY_SECRET), not MAX_NEW_TOKENS=256

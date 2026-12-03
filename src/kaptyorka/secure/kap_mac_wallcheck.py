@@ -41,7 +41,8 @@ LOCKED = (("claude/user-settings.json", "state/claude/settings.json"),
           ("cursor/mcp.json", ".cursor/mcp.json"),
           ("cursor/hooks.json", ".cursor/hooks.json"),
           ("cursor/sandbox.json", ".cursor/sandbox.json"),
-          ("cursor/cli-config.json", ".cursor/cli-config.json"))
+          ("cursor/cli-config.json", ".cursor/cli-config.json"),
+          ("kimi/mcp.json", "state/kimi/mcp.json"))
 # places the box must not list, and places it must not write in (where plain rights might let it)
 NO_LIST = ("/Users", "/private/tmp", "/private/var/tmp", "/Users/Shared", "/private/etc/kaptyorka/secret",
            "/private/etc/kaptyorka/people", "/private/var/run/kaptyorka", "/Library/Keychains")

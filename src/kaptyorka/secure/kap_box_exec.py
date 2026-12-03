@@ -9,7 +9,7 @@ the port of the window's own server; for an OpenCode 2 window it makes the sessi
 service first (slice 5). Runs as the box user, after wallcheck. Installed as
 /usr/local/libexec/kaptyorka/box-exec. Standard library only.
 
-Usage: box-exec <claude|opencode|codex|cursor-agent|git> args...
+Usage: box-exec <claude|opencode|codex|cursor-agent|kimi|git> args...
 """
 import base64
 import json
@@ -129,6 +129,19 @@ def plan(tool: str, args, env, home: str, box: str, token: str, pid: int = 0, oc
         env.update(AGENT_CLI_CREDENTIAL_STORE="file", XDG_CACHE_HOME=f"{home}/.cache")
         prog = f"{TOOLS_BIN}/cursor-agent"
         argv = [prog, *args]
+    elif tool == "kimi":
+        # Kimi Code: its own folder in the box's home, no self-update (it could not write
+        # /opt/kap-tools anyway), no telemetry, no region marker written beside the program.
+        # Never KIMI_CODE_TRUST_WORKSPACE: a team folder's .kimi-code/mcp.json and local.toml load
+        # only after the person trusts it on Kimi's own screen (research 19, 3.6). Loopback
+        # skips the proxy for the same reason as OpenCode's (a local model server in the box's own
+        # network namespace; on macOS the profile still allows only the box's own ports).
+        env.pop("KIMI_CODE_TRUST_WORKSPACE", None)
+        env.update(KIMI_CODE_HOME=f"{home}/state/kimi", KIMI_CODE_NO_AUTO_UPDATE="1", KIMI_DISABLE_TELEMETRY="1",
+                   KIMI_CODE_REGION_MARKER="off")
+        env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1,localhost,::1"
+        prog = f"{TOOLS_BIN}/kimi"
+        argv = [prog, *args]
     elif tool == "git":
         env["GIT_TERMINAL_PROMPT"] = "0"
         prog = "/usr/bin/git"
@@ -189,6 +202,64 @@ def codex_server(prog: str, env: dict, sock: str, wait: float = 20) -> int:
             break
         time.sleep(0.2)
     raise SystemExit("box-exec: Codex's app-server for this chat did not start (see state/codex/log)")
+
+
+KIMI_BEGIN, KIMI_END = "# kaptyorka start", "# kaptyorka end"
+KIMI_HELPER = "helper.py hook kimi "
+
+
+def kimi_hooks(home: str, block: str) -> bool:
+    """The team hub's [[hooks]] block (BOXCONF/kimi/hooks.toml) in the box's own Kimi config.toml,
+    once, at its end; an old copy of the block taken out first. Kimi Code 2.8.1 reads hooks only
+    from there (2.9 and later run the managed ones of /etc/kimi/code and skip these:
+    policy.toml allow_managed_only). The file stays the box's: Kimi rewrites it at /login and
+    /model, and a chat that takes the block out stops only its own reports. Whether it changed."""
+    if not block.startswith(KIMI_BEGIN) or KIMI_END not in block:
+        return False
+    path = f"{home}/state/kimi/config.toml"
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except FileNotFoundError:
+        text = ""
+    except (OSError, UnicodeDecodeError):
+        return False
+    kept, inside = [], False
+    for ln in text.splitlines():
+        if ln.strip() == KIMI_BEGIN or ln.startswith(KIMI_BEGIN + ":"):
+            inside = True
+        elif inside and ln.strip() == KIMI_END:
+            inside = False
+        elif not inside:
+            kept.append(ln)
+    # Kimi may write the file anew (at /login, /model) without the two marker lines: a [[hooks]]
+    # table that runs the box helper is ours wherever it is, so it never runs twice
+    out, table = [], None
+    for ln in kept + ["["]:
+        if ln.startswith("["):
+            if table is not None and not any(KIMI_HELPER in t for t in table):
+                out.extend(table)
+            table = [ln] if ln.strip() == "[[hooks]]" else None
+            if table is None and ln != "[":
+                out.append(ln)
+        elif table is not None:
+            table.append(ln)
+        else:
+            out.append(ln)
+    while out and not out[-1].strip():
+        out.pop()
+    while out and not out[0].strip():
+        out.pop(0)
+    new = "\n".join(out) + ("\n\n" if out else "") + block.rstrip("\n") + "\n"
+    if new == text:
+        return False
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(new)
+    os.replace(tmp, path)
+    return True
 
 
 def free_port() -> int:
@@ -333,6 +404,12 @@ def main(argv) -> None:
         raise SystemExit(f"box-exec: {argv[0]} is not installed in the box ({prog})")
     if env.get("KAP_CODEX_SOCKET"):
         codex_server(prog, env, env["KAP_CODEX_SOCKET"])
+    if tool == "kimi":
+        try:
+            with open(f"{BOXCONF}/kimi/hooks.toml", encoding="utf-8") as f:
+                kimi_hooks(home, f.read())
+        except OSError:
+            pass
     if oc and oc.get("session"):
         write_chat(f"opencode:{oc['session']}", "opencode", pid, os.getcwd())
     if token and argv[0] == "claude":

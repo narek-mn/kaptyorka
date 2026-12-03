@@ -36,7 +36,7 @@ ENV_OK = {"LANG", "PATH", "USER", "LOGNAME", "HOME", "SHELL", "INVOCATION_ID", "
 SYS_HIDDEN = ("block", "bus", "class", "dev", "devices", "firmware", "hypervisor", "kernel", "module", "power")
 LOCKED = ("state/claude/settings.json", "state/codex/config.toml", "state/codex/hooks.json",
           "state/opencode/cfg/opencode/opencode.json", ".cursor/mcp.json", ".cursor/hooks.json", ".cursor/sandbox.json",
-          ".cursor/cli-config.json")
+          ".cursor/cli-config.json", "state/kimi/mcp.json")
 # W17 the tools' managed settings, as the box sees them: each a real, non-empty file. A missing
 # one means a tool runs without its deny rules (a wheel that once dropped /etc/opencode's files).
 # Every file of the package's secure/files/box is here (tests/test_secure_box.py checks it).
@@ -47,8 +47,10 @@ MANAGED = tuple(BOXCONF + "/" + f for f in (
     "cursor/cli-config.json", "cursor/hooks.json", "cursor/mcp.json", "cursor/sandbox.json",
     "egress-base", "hosts", "nsswitch.conf", "standing-rule.md",
     "opencode/opencode.json", "opencode/kaptyorka-v1.js",
-    "opencode/etc/opencode.json", "opencode/etc/plugins/kaptyorka.js")) + (
-    "/etc/opencode/opencode.json", "/etc/opencode/plugins/kaptyorka.js", "/etc/codex/requirements.toml")
+    "opencode/etc/opencode.json", "opencode/etc/plugins/kaptyorka.js",
+    "kimi/mcp.json", "kimi/hooks.toml", "kimi/etc/config.toml", "kimi/etc/mcp.json", "kimi/etc/policy.toml")) + (
+    "/etc/opencode/opencode.json", "/etc/opencode/plugins/kaptyorka.js", "/etc/codex/requirements.toml",
+    "/etc/kimi/code/config.toml", "/etc/kimi/code/mcp.json", "/etc/kimi/code/policy.toml")
 
 
 def fail(wall: str, what: str) -> None:
@@ -137,11 +139,14 @@ def view(box: str, person: str):
     u = "kap-" + box
     return [
         ("/", {"bin", "dev", "etc", "lib", "opt", "proc", "run", "sbin", "srv", "sys", "tmp", "usr", "var"}, {"lib64"}),
-        ("/etc", {"codex", "group", "hosts", "kaptyorka", "ld.so.cache", "nsswitch.conf", "opencode", "passwd", "ssl"},
+        ("/etc", {"codex", "group", "hosts", "kaptyorka", "kimi", "ld.so.cache", "nsswitch.conf", "opencode", "passwd",
+                  "ssl"},
          {"alternatives", "ca-certificates", "localtime"}),
         ("/etc/opencode", {"opencode.json", "plugins"}, set()),
         ("/etc/opencode/plugins", {"kaptyorka.js"}, set()),
         ("/etc/codex", {"requirements.toml"}, set()),
+        ("/etc/kimi", {"code"}, set()),
+        ("/etc/kimi/code", {"config.toml", "mcp.json", "policy.toml"}, set()),
         ("/etc/kaptyorka", {"box", "boxes"}, set()),
         ("/etc/kaptyorka/boxes", {box}, set()),
         ("/opt", {"kap-tools", "kaptyorka"}, set()),

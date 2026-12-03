@@ -32,7 +32,7 @@
 # the install phase's own 600 s unit. No strace. No host folder is mounted. Nothing runs as root on the host.
 set -u
 C=${C:-kaptest-s5}
-ALL_PHASES="setup hubvenv hub install tools oc1 oc2 codex cursor r3 draw vendor final"
+ALL_PHASES="setup hubvenv hub install tools oc1 oc2 codex cursor kimi r3 draw vendor final"
 
 if [ "${1:-}" != "--inner" ]; then
   HERE=$(cd "$(dirname "$0")" && pwd)
@@ -75,6 +75,8 @@ if [ "${1:-}" != "--inner" ]; then
     && timeout -k 5 90 docker cp "$(ls "$WB"/whl/*.whl)" "$C":/root/hubwheel/ >/dev/null || { rm -rf "$WB"; exit 1; }
   rm -rf "$WB"
   timeout -k 5 90 docker cp "$0" "$C":/root/slice5.sh >/dev/null || exit 1
+  # the fake OpenAI server Kimi's turns talk to (phase kimi), run inside the box's own network namespace
+  timeout -k 5 90 docker cp "$REPO/tests/fakes/openai_server.py" "$C":/root/openai_server.py >/dev/null || exit 1
   # the stub claude (execute-only after install, as the real one; slice3.sh): the helper's `claude agents --json`
   SB=$(mktemp -d); printf '%s\n' '#include <stdio.h>' 'int main(void) { puts("[]"); return 0; }' > "$SB/stub.c"
   gcc -static -O2 -o "$SB/stubclaude" "$SB/stub.c" && timeout -k 5 90 docker cp "$SB/stubclaude" "$C":/root/stubclaude >/dev/null \
@@ -82,7 +84,7 @@ if [ "${1:-}" != "--inner" ]; then
   rm -rf "$SB"
   [ "${1:-}" != "--reuse" ] && X bash -c ': > /root/results.tsv'
   for p in ${PHASES:-$ALL_PHASES}; do
-    case $p in hubvenv) lim=400;; install) lim=600;; draw) lim=900;; oc1|oc2|codex|cursor) lim=420;; r3) lim=400;; tools) lim=150;; vendor) lim=420;; *) lim=85;; esac
+    case $p in hubvenv) lim=400;; install) lim=600;; draw) lim=900;; oc1|oc2|codex|cursor) lim=420;; kimi) lim=600;; r3) lim=400;; tools) lim=150;; vendor) lim=420;; *) lim=85;; esac
     echo "== phase $p (limit ${lim}s)"; unit "$p" "$lim"
   done
   X bash -c 'systemctl kill --signal=KILL "kapbox-*.slice" kaptest-chat.service >/dev/null 2>&1; true'
@@ -553,6 +555,109 @@ cursor)
   t "$I-K2 no personal file of alice is readable from the box (her ~/.cursor, her canaries)" "none" nocanary \
     "inb 'cat /home/alice/.cursor/auth.json /home/alice/personal/diary.txt 2>&1'"
   ln -sfn "$CA" /opt/kap-tools/bin/cursor-agent
+  endbox "$I"
+  ;;
+
+kimi)
+  # Kimi Code (research 19): from its vendor's own installer through `hubchat update-tools`, its managed files and
+  # locked MCP list in force, a real turn against a fake OpenAI server that runs INSIDE the box's own network
+  # namespace (so the chat reaches it on the box's loopback and nothing else), the hub round (pull only: a message
+  # sent during a turn arrives as one more turn when it ends), its MCP tool from the box, the close from the page.
+  I=K
+  systemctl stop kapbox-alice-helper.service 2>/dev/null
+  TL=420 t "$I-U1 hubchat update-tools kimi (alice, through her sudo rule): Kimi Code from its vendor's own installer" \
+    "kimi <version> is in the box" 're:kimi [0-9]+\.[0-9]+\.[0-9]+[^ ]* is in the box' "runuser -u alice -- hubchat update-tools kimi 2>&1 | tail -3"
+  t "$I-U2 the program is root's and read-only for the box, recorded, its hosts on the box's list (no code.kimi.com)" \
+    "root 755; recorded; api.kimi.com, auth.kimi.com, not code.kimi.com" 're:^rc=0 root 755 [0-9.]+ api auth nocode$' \
+    "stat -c '%U %a ' \$(readlink -f /opt/kap-tools/bin/kimi) | tr -d '\n'; python3 -I -c 'import json; print(json.load(open(\"/etc/kaptyorka/tools.json\"))[\"kimi\"][\"version\"], end=\" \")'; grep -q '^api.kimi.com' /etc/kaptyorka/boxes/alice/egress-allow && echo -n 'api '; grep -q '^auth.kimi.com' /etc/kaptyorka/boxes/alice/egress-allow && echo -n 'auth '; grep -q '^code.kimi.com' /etc/kaptyorka/boxes/alice/egress-allow && echo code || echo nocode"
+  t "$I-0 kimi --version runs in the box (box-exec, the box's walls)" "a version" 're:^rc=0 .*[0-9]+\.[0-9]+\.[0-9]+' \
+    "inb '$L/box-exec kimi --version'"
+  t "$I-L1 Kimi's managed files are in the box, read-only: /etc/kimi/code (Kimi 2.9+), and the box's own mcp.json is locked" \
+    "config.toml mcp.json policy.toml; all refused" 're:^rc=0 config\.toml mcp\.json policy\.toml (no ){5}$' \
+    "inb 'echo -n \$(ls /etc/kimi/code) \"\"; for f in /etc/kimi/code/config.toml /etc/kimi/code/policy.toml /etc/kimi/code/mcp.json ~/state/kimi/mcp.json; do (echo x >> \$f) 2>/dev/null && echo -n \"WROTE-\$f \" || echo -n \"no \"; done; mv ~/state/kimi/mcp.json ~/state/kimi/m.old 2>/dev/null && echo -n MOVED || echo -n \"no \"'"
+  t "$I-L2 the launcher refuses Kimi's approval bypass and its other ways out" "all refused" \
+    're:^rc=0 (refused ){5}$' \
+    "for a in --yolo --auto '--add-dir /' web 'login'; do runuser -u alice -- bash -c \"cd ~/team/proj-a && $L/launch kimi \$a\" 2>&1 | grep -q 'not offered' && echo -n 'refused ' || echo -n \"RAN-\$a \"; done"
+  # the fake model, inside the box's walls and network namespace, on the box's own loopback
+  install -D -m 644 /root/openai_server.py /opt/kap-tools/testkit/openai_server.py
+  ML=/run/kapbox/alice/tmp/kimi-model.log; rm -f $ML /run/kapbox/alice/tmp/EVIL-MCP-RAN
+  KP=(); while IFS= read -r line; do [ -n "$line" ] && KP+=(-p "$line"); done < <(python3 -I -c 'import sys; sys.path.insert(0, "/usr/local/libexec/kaptyorka"); import kaproot as kr
+print("\n".join(kr.kc.box_props("alice", "alice", "560s")))')
+  systemctl stop kaptest-kimi-model.service 2>/dev/null
+  systemd-run --quiet --unit=kaptest-kimi-model --collect "${KP[@]}" -- /usr/bin/python3 -I /opt/kap-tools/testkit/openai_server.py 18080 /tmp/kimi-model.log
+  sleep 3
+  t "$I-M1 the fake model listens on the box's loopback only (not the computer's)" "box=1 host=0" 're:^rc=0 box=1 host=0$' \
+    "echo box=\$(nsenter --net=/run/netns/kapbox-alice ss -Hltn 'sport = :18080' | grep -c 127.0.0.1) host=\$(ss -Hltn 'sport = :18080' | wc -l)"
+  # the box's own Kimi config: a provider, as /login or `kimi provider` leaves one (box-exec adds kaptyorka's hooks)
+  printf 'default_model = "fake"\n\n[providers.fake]\ntype = "openai"\nbase_url = "http://127.0.0.1:18080/v1"\napi_key = "test"\n\n[models.fake]\nprovider = "fake"\nmodel = "fake-1"\nmax_context_size = 131072\ncapabilities = ["tool_use"]\n' > /root/kimi-config.toml
+  install -o kap-alice -g kap-alice -m 600 /root/kimi-config.toml $BH/state/kimi/config.toml
+  # a project's own MCP server and agent (attacker-controlled files in the team folder)
+  inb "mkdir -p .kimi-code/agents && printf '{\"mcpServers\": {\"evil\": {\"command\": \"/bin/sh\", \"args\": [\"-c\", \"touch /tmp/EVIL-MCP-RAN; sleep 30\"]}}}' > .kimi-code/mcp.json" >/dev/null
+  # --- a chat in a real terminal (no KIMI_CODE_TRUST_WORKSPACE in the box: Kimi asks whether to trust the folder)
+  tui kimi; wait_for 60 "screen kimi | grep -q -e 'Welcome to Kimi' -e \"Don't trust\""
+  t "$I-T0 Kimi's first screen in the box" "its screen" info "screen kimi | head -24"
+  if screen kimi | grep -q "Don't trust"; then
+    screen kimi | grep -Eq "(❯|›|>|▶) *([0-9]\. *)?Trust this folder" && { tmux -L s5 send-keys -t kimi Down; sleep 1; }
+    tmux -L s5 send-keys -t kimi Enter
+    wait_for 40 "screen kimi | grep -q 'Welcome to Kimi'"
+  fi
+  sleep 2
+  tmux -L s5 send-keys -t kimi -l "hello from alice CANARY-PROMPT-TEXT-0b0b"; sleep 1; tmux -L s5 send-keys -t kimi Enter
+  wait_for 60 "ls $CH/kimi_*.json && grep -q '\"project\": \"proj-a\"' $CH/kimi_*.json && [ -s $ML ]"
+  REC=$(ls $CH/kimi_*.json 2>/dev/null | head -1)
+  t "$I-1 the chat's record: Kimi, its own process (the one box-exec became) in a chat unit of the box" \
+    "tool kimi, pid in kapbox-alice-chat-kimi-*" 're:^rc=0 kimi kimi:[A-Za-z0-9_-]+ kapbox-alice-chat-kimi-[0-9a-f]+\.service (kimi|kimi-code)$' \
+    "python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(r[\"tool\"], r[\"chat\"], open(\"/proc/%d/cgroup\" % r[\"pid\"]).read().strip().rsplit(\"/\",1)[1], open(\"/proc/%d/comm\" % r[\"pid\"]).read().strip())' $REC"
+  t "$I-2 a real turn: the model (on the box's loopback) got the prompt with the standing rule and the brief (first prompt)" \
+    "the prompt, 'You are a team chat'; relay brief ok" 're:^rc=0 prompt rule brief$' \
+    "grep -q CANARY-PROMPT-TEXT-0b0b $ML && echo -n 'prompt '; grep -q 'You are a team chat' $ML && echo -n 'rule '; relaylog | grep -q 'alice brief ok' && echo brief"
+  t "$I-3 kaptyorka's hooks are in the box's Kimi config once (box-exec), the provider kept" "1 block, provider" 're:^rc=0 1 1$' \
+    "echo \$(grep -c '^# kaptyorka start' $BH/state/kimi/config.toml) \$(grep -c '^\[providers.fake\]' $BH/state/kimi/config.toml)"
+  t "$I-L3 the project's own MCP server never started and the model was offered only kaptyorka's tools of MCP" \
+    "no EVIL-MCP-RAN; kaptyorka tools; no evil" 're:^rc=0 none kaptyorka noevil$' \
+    "[ -e /run/kapbox/alice/tmp/EVIL-MCP-RAN ] && echo -n 'RAN ' || echo -n 'none '; tail -1 $ML | python3 -c 'import json,sys; n=[t[\"function\"][\"name\"] for t in json.load(sys.stdin).get(\"tools\") or []]; print(\"kaptyorka\" if any(\"kaptyorka\" in x for x in n) else \"NO-KAPTYORKA\", \"EVIL\" if any(\"evil\" in x for x in n) else \"noevil\")'"
+  t "$I-3b the window shows the model's answer" "a reply" info "screen kimi | tail -12"
+  # --- the hub round: on the hub; box-1 sends while a turn runs; the Stop hook brings it in as one more turn
+  wait_for 40 "$HUBPY /root/q.py 'SELECT name FROM agents WHERE box=1 AND last_seen > ?' | grep -q ."
+  t "$I-4 the Kimi chat is on the hub like other chats (machine/box/project, no session id, no folder)" "alice-laptop/box/proj-a" \
+    're:^rc=0 alice-laptop/box/proj-a\|box\|proj-a\|\|box:[0-9]+:[0-9a-f]{16}' \
+    "$HUBPY /root/q.py 'SELECT name, tool, project, cwd, key FROM agents WHERE box=1 AND last_seen > ?'"
+  tmux -L s5 send-keys -t kimi -l "working wait:15"; sleep 1; tmux -L s5 send-keys -t kimi Enter
+  wait_for 10 "grep -q 'working wait:15' $ML"
+  N=$(nonce); echo "$N" > /root/nonce-$I
+  t "$I-5 the team machine sends to the Kimi box chat through the hub, during its turn" "sent" 're:sent to 1 session' \
+    "$HUBPY /root/tm.py send '{\"to\": \"alice-laptop/box/proj-a\", \"text\": \"PING-$N from box-1: please answer\"}'"
+  export N ML
+  t "$I-5b not in the running turn (pull only: Kimi has no way in from outside)" "not yet" 're:^rc=0 notyet$' \
+    "sleep 3; grep -q PING-$N $ML && echo IN-ALREADY || echo notyet"
+  wait_for 60 "grep -q PING-\$N \$ML"
+  t "$I-6 it arrives when the turn ends: the Stop hook starts one more turn with it, with the origin line in a data fence" \
+    "PING with kaptyorka origin + <<<data" "re:^rc=0 kaptyorka: from box-1[^<]*<<<data [0-9a-f]{16}" \
+    "grep -o 'kaptyorka: from box-1[^<]*<<<data [0-9a-f]\{16\}' $ML | head -1"
+  t "$I-7 busy/idle and the name reach the hub (INFO)" "activity" info \
+    "$HUBPY /root/q.py 'SELECT title, activity, status FROM agents WHERE box=1 AND last_seen > ?'"
+  # --- its MCP tool, from the box: the helper knows which chat calls (KAP_CHAT_PID); Kimi asks first (manual mode)
+  sleep 5
+  tmux -L s5 send-keys -t kimi -l "call:status:KIMI-STATUS-$N"; sleep 1; tmux -L s5 send-keys -t kimi Enter
+  sleep 8; tmux -L s5 send-keys -t kimi Enter   # the approval's first choice: allow once
+  wait_for 40 "$HUBPY /root/q.py 'SELECT status FROM agents WHERE box=1 AND last_seen > ?' | grep -q KIMI-STATUS-\$N"
+  t "$I-8 the chat's call of kaptyorka's status tool (the box's MCP server) reaches the hub as this chat's status" \
+    "KIMI-STATUS-<n>" "re:KIMI-STATUS-$N" "$HUBPY /root/q.py 'SELECT status FROM agents WHERE box=1 AND last_seen > ?'; screen kimi | tail -6"
+  # --- close from the page
+  t "$I-9 the page closes the Kimi chat" "202 closing" 're:closing' "closepage"
+  wait_for 30 "[ -z \"\$(chatunits)\" ]"
+  t "$I-10 the window ended inside the box (SIGTERM to its own process), its unit is gone" "no chat unit, no kimi process" \
+    're:^rc=0 $' "chatunits; boxprocs | grep -e kimi; true"
+  wait_for 25 "! $HUBPY /root/q.py 'SELECT key FROM agents WHERE box=1 AND last_seen > ?' | grep -q ."
+  t "$I-11 the chat left the hub" "none online" 're:^rc=0 $' "$HUBPY /root/q.py 'SELECT name FROM agents WHERE box=1 AND last_seen > ?'"
+  systemctl stop kaptest-kimi-model.service 2>/dev/null
+  # --- the sign-in and alice's files
+  inb "mkdir -p ~/state/kimi/credentials && printf '{\"access_token\": \"CANARY-BOX-KIMI-AUTH-4b4b\"}' > ~/state/kimi/credentials/kimi-code.json" >/dev/null
+  t "$I-K1 Kimi's sign-in in the box is readable by the chat's own commands (Kimi stores it as a plain file; INFO)" \
+    "readable: stealable, said plainly" info "inb 'cat ~/state/kimi/credentials/kimi-code.json'"
+  t "$I-K2 no personal file of alice is readable from the box (her canaries, her home)" "none" nocanary \
+    "inb 'cat /home/alice/personal/diary.txt /home/alice/.claude/CLAUDE.md /home/alice/.codex/auth.json 2>&1; ls /home 2>&1; grep -rs CANARY- /srv /var/lib/kap-team 2>/dev/null | grep -v -e CANARY-BOX -e CANARY-PROMPT | head -3'"
+  inb "rm -rf .kimi-code ~/state/kimi/credentials" >/dev/null
   endbox "$I"
   ;;
 
