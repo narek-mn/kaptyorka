@@ -5,6 +5,7 @@ Session keys, one per tool, identical in shim, hook and bridge:
                            project = basename of the session file's cwd
   opencode:<session id>
   codex:<thread id>
+  kimi:<session id>        Kimi Code's session_id, from its hooks (adapters/kimi.py)
   cursor:<machine>:<path>  path = the --workspace argument, else the shim's cwd
 """
 import json
@@ -58,7 +59,7 @@ class Adapter(Protocol):
     """One coding tool. Constructors take log: Callable[[str], None] = print."""
 
     tool: str
-    prefix: str  # session key prefix: claude, opencode, codex, cursor
+    prefix: str  # session key prefix: claude, opencode, codex, cursor, kimi
     restart_note: Optional[str]
 
     def installed(self) -> bool: ...
@@ -80,7 +81,7 @@ class Adapter(Protocol):
 
 
 TOOL_NAMES = {"claude-code": "Claude Code", "codex": "Codex", "opencode": "OpenCode",
-              "cursor": "Cursor"}
+              "cursor": "Cursor", "kimi": "Kimi"}
 LOGIN_COMMANDS = {"claude-code": "claude auth login", "codex": "codex login",
                   "opencode": "opencode auth login"}
 

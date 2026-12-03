@@ -81,6 +81,10 @@ def tool_configured(adapter, home: Path) -> bool:
         return (_mcp_entry(_json(home / ".cursor" / "mcp.json").get("mcpServers"))
                 and _has_hooks(_json(home / ".cursor" / "hooks.json").get("hooks"), tool,
                                (("stop", "stop"), ("postToolUse", "tool")), False))
+    if tool == "kimi":
+        from kaptyorka.adapters.kimi import configured
+
+        return configured(home)
     return False
 
 

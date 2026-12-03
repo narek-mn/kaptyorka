@@ -2,13 +2,14 @@
 
 Claude Code, OpenCode and Codex document none of what kaptyorka reads to see sessions and
 push to them: session files, an inbox socket, transcript entry types, background task output
-files, the `--bg`/`stop`/`rm` commands and their output, a service file, local APIs. A tool
+files, the `--bg`/`stop`/`rm` commands and their output, a service file, local APIs. Kimi Code
+documents its hooks, but not its process title, session locks or state.json fields. A tool
 update can change any of them. Each `Dep` below names one, the feature that uses it, and what
 that feature does without it (`off`); its probe checks it on a real install.
 
 - `cheap(...)`: the probes that only read (files, `--version`, `--help`, a read-only local API
   call). `kaptyorka doctor` shows them and the bridge sends them in machine facts as
-  `claude_compat` (and `opencode_compat`, `codex_compat`): "ok" or the broken ids. The hub
+  `claude_compat` (and `opencode_compat`, `codex_compat`, `kimi_compat`): "ok" or the broken ids. The hub
   turns broken ids into a machine warning ("Claude Code 2.1.340 on box-1: background task
   files not found (stuck check off)").
 - `full(folder)`: every Claude Code probe, against a real `claude --bg` session it starts in
@@ -43,7 +44,7 @@ NEWS_WAIT_S = 600  # count the machines this long after the first one shows a ne
 @dataclass(frozen=True)
 class Dep:
     id: str
-    tool: str  # claude-code | opencode | codex
+    tool: str  # claude-code | opencode | codex | kimi
     what: str  # the internal, in one line
     feature: str  # what kaptyorka uses it for
     broken: str  # the warning's words when the probe fails
@@ -210,9 +211,45 @@ DEPS: Tuple[Dep, ...] = (
         "an account at its Codex usage limit", "", "", False, probed=False),
     Dep("codex.turn_start", "codex", "app-server turn/start {threadId, input} on a loaded thread",
         "push into a session", "", "", False, probed=False),
+    # Kimi Code (adapters/kimi.py). Documented and so not here: KIMI_CODE_HOME, config.toml
+    # [[hooks]] and their stdin (session_id, cwd, session_title), mcp.json, sessions/<workspace
+    # id>/<session id>/, the Stop hook's block starting a new turn.
+    Dep("kimi.version", "kimi", "`kimi --version` prints `X.Y.Z`",
+        "the tool version in machine facts", "`kimi --version` output changed",
+        "version unknown", True),
+    Dep("kimi.process", "kimi",
+        "hooks run as `sh -c` children of the kimi process, titled `kimi-code`"
+        " (apps/kimi-code/src/constant/app.ts)",
+        "which process a session runs in: alive or ended, the page's close, the MCP shim's"
+        " session", "Kimi's process is no longer titled kimi-code",
+        "sessions not closable from the page", True),
+    Dep("kimi.lock", "kimi",
+        "locks/sessions/<session id>.lock, JSON with pid and clientIdentity, held while the"
+        " session writes and let go 3 s after it goes idle (SessionRunGateService)",
+        "the end of a turn the Stop hook started (Kimi fires no Stop for it)",
+        "session lock files changed", "such a turn shows busy until the next prompt", True),
+    Dep("kimi.state", "kimi",
+        "sessions/<workspace id>/<session id>/state.json `title` (titleKind custom after"
+        " /title; \"New Session\" before one)", "session titles and renames on the page",
+        "state.json has no title", "titles only from the hooks: a /title shows at the next prompt",
+        True),
+    Dep("kimi.wire", "kimi", "sessions/<workspace id>/<session id>/agents/main/wire.jsonl,"
+        " written on each step", "how long a busy session has written nothing (stuck)",
+        "agents/main/wire.jsonl not found", "silence measured from the last hook", True),
+    Dep("kimi.turn_id", "kimi", "TurnStarted, Stop and Interrupt hooks carry `turn_id`",
+        "busy or idle when the hooks of one turn run at once", "", "", False, probed=False),
+    Dep("kimi.sigterm", "kimi",
+        "SIGTERM to the kimi process of a terminal session: it exits (registerSignalHandlers;"
+        " no SessionEnd hook), the session stays resumable (`kimi -S <id>`); seen on 2.8.1 by"
+        " tests/test_kimi_slow.py", "closing a Kimi session from the page", "", "", False,
+        probed=False),
+    Dep("kimi.credentials", "kimi", "credentials/kimi-code.json is the Kimi sign-in"
+        " (packages/oauth constants.ts); only looked at, never read", "the login warning",
+        "", "", False, probed=False),
 )
 BY_ID: Dict[str, Dep] = {d.id: d for d in DEPS}
-FACT = {"claude-code": "claude_compat", "opencode": "opencode_compat", "codex": "codex_compat"}
+FACT = {"claude-code": "claude_compat", "opencode": "opencode_compat", "codex": "codex_compat",
+        "kimi": "kimi_compat"}
 ID = re.compile(r"^[a-z]+\.[a-z0-9_]{1,40}$")
 
 
@@ -642,6 +679,84 @@ def p_opencode_title(ctx: Ctx):
     return title_rows(rows)
 
 
+# --- Kimi Code probes ------------------------------------------------------------------
+
+def _kimi_live(ctx: Ctx) -> "List[Tuple[str, dict]]":
+    """(session id, record) of the Kimi sessions kaptyorka's hooks saw that run now."""
+    from kaptyorka.adapters import kimi
+
+    return sorted(kimi._live(kimi.load_records()).items())
+
+
+def p_kimi_version(ctx: Ctx):
+    code, out = _version(ctx, "kimi", "kimi")
+    if code != 0 or not out.strip():
+        return UNKNOWN, out.strip()[:200]
+    return (OK, "") if re.fullmatch(r"\d+\.\d+\.\d+\S*", out.strip().splitlines()[0]) \
+        else (BROKEN, out.strip()[:100])
+
+
+def p_kimi_process(ctx: Ctx):
+    from kaptyorka.adapters import kimi
+
+    live = _kimi_live(ctx)
+    if not live:
+        return UNKNOWN, "no live session"
+    names = {kimi._comm(r["pid"]) for _, r in live}
+    return (OK, "") if kimi.TITLE in names else (BROKEN, "process " + ", ".join(sorted(names))[:80])
+
+
+def p_kimi_lock(ctx: Ctx):
+    from kaptyorka.adapters import kimi
+
+    d = kimi.kimi_home(ctx.home) / "locks" / "sessions"
+    locks = sorted(d.glob("*.lock")) if d.is_dir() else []
+    if not locks:
+        return UNKNOWN, "no session writing now"
+    for f in locks:
+        try:
+            data = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue  # let go or half written meanwhile
+        ok = isinstance(data, dict) and isinstance(data.get("pid"), int) \
+            and isinstance(data.get("clientIdentity"), str)
+        return (OK, "") if ok else (BROKEN, f"{f.name} has no pid or clientIdentity")
+    return UNKNOWN, "no readable lock"
+
+
+def p_kimi_state(ctx: Ctx):
+    from kaptyorka.adapters import kimi
+
+    home, seen = kimi.kimi_home(ctx.home), False
+    for sid, r in _kimi_live(ctx):
+        folder = kimi.session_dir(home, sid)
+        if folder is None:
+            continue
+        try:
+            state = json.loads((folder / "state.json").read_text())
+        except (OSError, ValueError):
+            return BROKEN, "state.json not readable"
+        if isinstance(state, dict) and isinstance(state.get("title"), str):
+            return OK, ""
+        # a session that has had a prompt has a title: its first prompt, until renamed
+        seen = seen or (isinstance(state, dict) and isinstance(state.get("lastPrompt"), str))
+    return (BROKEN, "state.json has no title") if seen else (UNKNOWN, "no prompted live session")
+
+
+def p_kimi_wire(ctx: Ctx):
+    from kaptyorka.adapters import kimi
+
+    home, seen = kimi.kimi_home(ctx.home), False
+    for sid, _ in _kimi_live(ctx):
+        folder = kimi.session_dir(home, sid)
+        if folder is None:
+            continue
+        seen = True
+        if (folder / "agents" / "main" / "wire.jsonl").exists():
+            return OK, ""
+    return (BROKEN, "no agents/main/wire.jsonl") if seen else (UNKNOWN, "no live session")
+
+
 # --- Codex probes ----------------------------------------------------------------------
 
 def p_codex_version(ctx: Ctx):
@@ -799,6 +914,8 @@ PROBES: Dict[str, Callable[[Ctx], Tuple[str, str]]] = {
     "opencode.title": p_opencode_title,
     "codex.version": p_codex_version, "codex.app_server": p_codex_app_server,
     "codex.thread_status": p_codex_thread_status, "codex.title": p_codex_title,
+    "kimi.version": p_kimi_version, "kimi.process": p_kimi_process, "kimi.lock": p_kimi_lock,
+    "kimi.state": p_kimi_state, "kimi.wire": p_kimi_wire,
 }
 
 

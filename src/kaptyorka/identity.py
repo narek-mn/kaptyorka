@@ -5,6 +5,7 @@ Session keys, one per tool, identical in shim, hook and bridge:
                            project = basename of the session file's cwd
   opencode:<session id>
   codex:<thread id>
+  kimi:<session id>        the session kaptyorka's Kimi hooks saw in this kimi process
   cursor:<machine>:<path>  path = the --workspace argument, else the shim's cwd; the machine
                            keeps two people on the same path on different machines apart
 """
@@ -82,10 +83,17 @@ def _codex_key(pid: int, cwd: str) -> Optional[str]:
     return session_key(pid, cwd)
 
 
+def _kimi_key(pid: int, cwd: str) -> Optional[str]:
+    from kaptyorka.adapters.kimi import session_key
+
+    return session_key(pid, cwd)
+
+
 RESOLVERS: Dict[str, Callable[[int, str], Optional[str]]] = {
     "claude-code": lambda pid, cwd: "claude:" + json.loads(_session_file(pid).read_text())["sessionId"],
     "opencode": _opencode_key,
     "codex": _codex_key,
+    "kimi": _kimi_key,
 }
 
 
@@ -107,6 +115,8 @@ def _tool(pid: int, comm: str) -> Optional[str]:
     name = os.path.basename(comm)
     if name in ("opencode", "codex"):
         return name
+    if name == "kimi-code":  # Kimi Code's process title
+        return "kimi"
     if "cursor" in name.lower():
         return "cursor"
     return None
@@ -153,7 +163,7 @@ def _identify(machine: str, pid: int, workspace: Optional[str]) -> Optional[Iden
         cwd = json.loads(_session_file(tool_pid).read_text())["cwd"]
     elif tool == "cursor":
         cwd = workspace or os.getcwd()
-    elif tool == "codex":
+    elif tool in ("codex", "kimi"):
         cwd = os.getcwd()  # under the daemon the parent is the daemon, not the TUI in the project
     else:
         cwd = proc_cwd(tool_pid)
@@ -162,6 +172,10 @@ def _identify(machine: str, pid: int, workspace: Optional[str]) -> Optional[Iden
     else:
         resolve = RESOLVERS.get(tool)
         key = resolve(tool_pid, cwd) if resolve else None
+    if tool == "kimi" and key:
+        from kaptyorka.adapters.kimi import session_cwd
+
+        cwd = session_cwd(key) or cwd  # the folder its hooks named
     project = project_of(cwd)
     if not key or not project:
         return None

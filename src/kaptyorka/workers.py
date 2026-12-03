@@ -136,7 +136,7 @@ def _git(value) -> Optional[dict]:
 
 def _harness(raw: dict) -> dict:
     out = {}
-    for tool in ("claude-code", "opencode", "codex", "cursor"):
+    for tool in ("claude-code", "opencode", "codex", "cursor", "kimi"):
         h = raw.get(tool)
         if isinstance(h, dict) and isinstance(h.get("rules"), bool) and isinstance(h.get("hooks"), bool) \
                 and (h.get("skills") is None or isinstance(h["skills"], bool)):
