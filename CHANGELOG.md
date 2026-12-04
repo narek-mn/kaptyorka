@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.0
 
 - **Personal laptop: the same install lines on a Mac.** The README's install lines now pick `shasum -a 256` and python.org's Python (`/Library/Frameworks/Python.framework/Versions/Current/bin/python3`) on a Mac, `sha256sum` and `python3` on Linux, so a Mac needs no hand edits. The signature check, the hash check and "nothing runs before both" are unchanged. The Mac CI runs the lines as written, in zsh, against a local stand-in hub with a throw-away key: a signed installer runs, a changed one or another key's is refused.
 - **The manager can be switched off cleanly.** With `kaptyorka start --no-manager` (or the admin closing it), every session knows at once: the start brief says "Manager: switched off", `who()` shows a `manager` row "switched off", and a message to the manager, from a session, a box chat or the page, is refused at once with one line: ask for another person's session with `door_request` (on the page: Ask for access, "a door to a session"), which the admin decides, and ask your person for anything else. Before, the refusal said "message the manager" again, and a message to the manager's full old name waited forever. The tool texts and the hub's instructions now say what to do in both modes. Switched off, the hub itself reminds the admins of a proposal or access request waiting a day, tells the person of an overnight rule clash, tells the sessions and admins of a machine event and the admins of a team machine's session that stopped; `work` on a heavily used machine starts with a note naming the heavy user. Admins may now `resume_session` an ended session (before, only the manager). Switching off revokes the manager's token; `kaptyorka start --manager` brings it back with a new one. Check that the team rules on the Rules tab do not tell sessions to ask the manager.
@@ -27,6 +27,7 @@
 - **Personal laptop: a stopped or offline install says what to do.** An install that would fetch AI tools first checks that their vendors answer: offline, it stops at once, before anything changes, and says to install with `--tools none` and add them later with `hubchat update-tools`. An install that was stopped halfway (killed, a crash, a reboot) leaves a marker: until `sudo /usr/local/libexec/kaptyorka/installer repair` finishes it (or `... remove` takes it away), team chats, `hubchat` and the installer's other commands refuse with that one sentence. The hub's values are kept before the long tools step, so repair needs no new link.
 - **"Make team machine" is refused for a person with a personal laptop on the hub:** their box chats would become shared.
 - **Do not downgrade the hub once a personal laptop has joined.** A hub older than this release does not know personal devices: it would give that laptop's device token full API access, like any member's machine. To go back, remove the personal laptops' devices first.
+- **Fixed: Remove on a person's page did nothing.** Its question ("Remove bob? They are signed out everywhere.") was hidden; it shows again.
 
 ## 0.9.39
 
