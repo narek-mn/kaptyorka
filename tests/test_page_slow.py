@@ -481,6 +481,8 @@ def test_team_add_person_give_project_remove(admin_page):
     click(page, "#person-body .pp-acts", "Remove")
     assert page.wait(f'{PERSON}.querySelector(".confirm")?.textContent').startswith(
         "Remove bob? They are signed out everywhere.")
+    # it shows: no rule that hides the other buttons may hide the question too
+    assert page.js(f'{PERSON}.querySelector(".confirm").checkVisibility()')
     time.sleep(4.5)
     assert page.js(f'!!{PERSON}.querySelector(".confirm")')
     page.js('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))')

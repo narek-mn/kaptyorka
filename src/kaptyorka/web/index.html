@@ -302,7 +302,7 @@ button.chip.bad:hover { border-color: var(--danger); }
 .pp-err { font-size: var(--fs-sm); color: var(--danger); animation: fade-in var(--dur-2) var(--ease-out); }
 .pp-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin-top: var(--s-8); padding-top: var(--s-5); border-top: 1px solid var(--line); }
 .pp-acts .p-rm { margin-left: auto; }
-.pp-acts:has(.confirm) > .btn, .pp-acts:has(.confirm) > .p-rm { display: none; }
+.pp-acts:has(.confirm) > .btn, .pp-acts:has(.confirm) > .p-rm:not(:has(.confirm)) { display: none; }
 .pp-acts .confirm { justify-content: flex-start; }
 .pp-link { display: flex; align-items: center; gap: var(--s-2); flex-basis: 100%; color: var(--muted); }
 .pp-link input { flex: 1; min-width: 0; height: var(--h-sm); padding: 0 var(--s-2); font: var(--fs-sm) var(--mono); }
