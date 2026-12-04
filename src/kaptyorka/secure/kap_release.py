@@ -35,7 +35,7 @@ import subprocess
 import sys
 import tempfile
 
-RELEASE_KEY = "REPLACE-WITH-THE-RELEASE-PUBLIC-KEY"   # set-key writes "ssh-ed25519 AAAA..." here
+RELEASE_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFlBZMStV2TjGUzscLlYFwmbU5+sFqTQmmWjGLa8UPYo"   # set-key writes "ssh-ed25519 AAAA..." here
 PLACEHOLDER = "REPLACE-WITH-THE-RELEASE-PUBLIC-KEY"
 NAMESPACE = "kaptyorka-release"
 PRINCIPAL = "kaptyorka-release"

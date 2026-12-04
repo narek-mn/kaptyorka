@@ -159,7 +159,7 @@ On your own laptop, kaptyorka can keep the team away from your personal files. O
 
 ```bash
 LINK='<link>'
-KEY='ssh-ed25519 REPLACE-WITH-THE-RELEASE-PUBLIC-KEY'
+KEY='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFlBZMStV2TjGUzscLlYFwmbU5+sFqTQmmWjGLa8UPYo'
 if [ "$(uname)" = Darwin ]; then sha256() { shasum -a 256 "$@"; }; PY=/Library/Frameworks/Python.framework/Versions/Current/bin/python3; else sha256() { sha256sum "$@"; }; PY=python3; fi
 B="${LINK%%#*}"; U="${B%/i/*}/i/$(printf 'kaptyorka-release:%s' "${B##*/}" | sha256 | cut -c1-64)/release"; curl -fksS -o kaptyorka-secure-setup.pyz "$U/kaptyorka-secure-setup.pyz" -o release.manifest "$U/release.manifest" -o release.manifest.sig "$U/release.manifest.sig"
 echo "kaptyorka-release namespaces=\"kaptyorka-release\" $KEY" > release.signers
