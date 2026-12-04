@@ -906,9 +906,12 @@ def test_box_exec_hands_the_token_only_to_an_unreadable_claude(tmp_path):
 
 
 def test_box_exec_hands_the_token_on_a_socket_read_once():
-    fd = 60
+    import resource
+    # near the top of the limit: threads of other tests take the lowest free numbers, and dup2
+    # onto a number another thread is opening fails (EBUSY)
+    fd = min(resource.getrlimit(resource.RLIMIT_NOFILE)[0], 4096) - 16
     while _fd_open(fd):      # never over a descriptor the test process uses
-        fd += 1
+        fd -= 1
     bx.hand_token("sk-ant-oat01-test", fd)
     try:
         assert stat.S_ISSOCK(os.fstat(fd).st_mode) and os.get_inheritable(fd)

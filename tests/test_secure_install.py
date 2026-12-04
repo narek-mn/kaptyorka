@@ -99,7 +99,8 @@ def test_the_hub_s_sentence_names_only_the_release_page_never_a_command():
 
 
 def test_the_release_workflow_builds_the_installer_and_attaches_it():
-    wf = open(os.path.join(os.path.dirname(os.path.dirname(PKG)), ".github", "workflows", "publish.yml")).read()
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # the checkout, also when kaptyorka is installed
+    wf = open(os.path.join(root, ".github", "workflows", "publish.yml")).read()
     assert "kap_installer.py build" in wf and "kaptyorka-secure-setup.pyz" in wf
     assert "installer/kaptyorka-secure-setup.pyz" in wf.split("gh release create", 1)[1]
     # never on PyPI: the PyPI step uploads dist/ only, and the installer is built outside it

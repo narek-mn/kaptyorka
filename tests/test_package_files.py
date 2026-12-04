@@ -27,6 +27,7 @@ def data_files():
 
 def test_every_data_file_is_in_the_wheel(tmp_path):
     pytest.importorskip("build")
+    pytest.importorskip("setuptools")  # --no-isolation builds with the installed backend
     src = tmp_path / "src"
     src.mkdir()
     for n in ("pyproject.toml", "README.md", "LICENSE"):
