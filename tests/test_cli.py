@@ -843,6 +843,19 @@ def test_start_on_a_member_machine_refused(monkeypatch, home, capsys):
     assert entry_with_exit(["start", "--new-hub"]) == 1 and calls == []  # the flag does not help
 
 
+def test_start_on_the_hub_machine_after_tls_on(monkeypatch, home, capsys):
+    """After `kaptyorka tls on` the hub machine's own config points at the https port: start (and
+    --no-manager) must still know this is its own hub, not refuse it as another team's."""
+    calls = _units(monkeypatch, hub=True, bridge=True)
+    paths.home().mkdir(parents=True, exist_ok=True)
+    (paths.home() / "hub.json").write_text(json.dumps({"port": 8765, "host": None, "manager": True,
+                                                       "tls": {"mode": "both", "use": "https", "port": 8766}}))
+    paths.save_config({"hub": "https://10.0.0.1:8766", "token": "t", "machine": "pc"})
+    assert entry_with_exit(["start", "--no-manager"]) in (0, None)
+    assert "a team has one hub" not in capsys.readouterr().err
+    assert json.loads((paths.home() / "hub.json").read_text())["manager"] is False
+
+
 def test_start_new_port_moves_this_machine(monkeypatch, home, capsys):
     calls = _units(monkeypatch, hub=True, bridge=True)
     _hub_json(port=8765)

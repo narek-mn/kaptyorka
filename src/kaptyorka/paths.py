@@ -177,6 +177,10 @@ def is_own_hub(hub_url: str, saved: dict) -> bool:
         host, port = u.hostname, u.port or (443 if u.scheme == "https" else 80)
     except ValueError:
         return False
-    if not host or port != saved.get("port", 8765):
+    ports = {saved.get("port", 8765)}
+    tls = saved.get("tls")  # after `kaptyorka tls on` this machine's own bridge uses the https port
+    if u.scheme == "https" and isinstance(tls, dict) and tls.get("mode") in ("both", "only"):
+        ports.add(tls.get("port"))
+    if not host or port not in ports:
         return False
     return host == saved.get("host") or is_local_address(host)
