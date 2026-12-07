@@ -278,3 +278,37 @@ def test_a_real_bridge_moves_on_its_heartbeat_and_reports_it(sandbox, monkeypatc
     out = []
     tls.admin("status", sandbox.store, log=out.append)
     assert any(line.endswith("@box-1: https, pinned") for line in out), out
+
+
+def test_a_new_hub_s_certificate_names_its_host_and_the_listener_shows_it(home, monkeypatch):
+    """`kaptyorka start --new-hub --host <ip>` with the real openssl: the address people get is
+    in the certificate, and the https listener serves that certificate."""
+    import sys
+    from unittest import mock
+
+    from kaptyorka import cli
+
+    monkeypatch.setattr(cli.service, "is_active", lambda name, **kw: None)
+    monkeypatch.setattr(cli.service, "install", lambda name, argv, **kw: [])
+    monkeypatch.setattr(cli, "_outbound_ip", lambda: "10.0.0.1")
+    with mock.patch.object(sys, "argv", ["kaptyorka", "start", "--new-hub", "--host", "10.0.0.9"]):
+        with pytest.raises(SystemExit) as e:
+            cli.entry()
+    assert e.value.code in (0, None) and tls.state()["mode"] == "only"
+    crt = tls.files()[0]
+    san = ssl._ssl._test_decode_cert(str(crt))["subjectAltName"]
+    assert ("IP Address", "10.0.0.9") in san and ("DNS", "localhost") in san
+    # the https listener, on free ports, answers with exactly that certificate
+    port, tport = free_port(), free_port()
+    tls.save_state({**tls.state(), "port": tport})
+    store = Store(paths.home() / "hub.db")
+    ManagerStore(store).set_enabled(False, "test")
+    hub = Hub(store, port)
+    try:
+        ctx = ssl.create_default_context(cafile=str(tls.tls_dir() / "ca.crt"))
+        with socket.create_connection(("127.0.0.1", tport), timeout=10) as raw:
+            with ctx.wrap_socket(raw, server_hostname="10.0.0.9") as s:  # the name is checked
+                assert tls.fingerprint(s.getpeercert(binary_form=True)) == tls.cert_fingerprint(crt)
+    finally:
+        hub.stop()
+        store.close()

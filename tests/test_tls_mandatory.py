@@ -88,6 +88,26 @@ def test_an_old_hub_without_tls_still_starts_without_openssl(monkeypatch, home, 
     assert tls.state() == {"mode": "off"} and made == []
 
 
+@pytest.mark.parametrize("leftover", ["unit", "hub_json"])
+def test_a_hub_without_data_is_new_whatever_is_left_over(monkeypatch, home, capsys, leftover):
+    """A leftover hub unit, or a hub.json without hub.db: still a new hub, so never plain http
+    on the LAN; and without openssl nothing is written."""
+    calls = units(monkeypatch)
+    if leftover == "unit":
+        monkeypatch.setattr(cli, "_installed_hub_port", lambda: {"port": 9000})
+        monkeypatch.setattr(cli.service, "is_active", lambda name, **kw: name == "kaptyorka-hub")
+    else:
+        (paths.home() / "hub.json").write_text(json.dumps({"port": 9000, "host": None, "manager": True}))
+    before = sorted(p.name for p in paths.home().iterdir())
+    monkeypatch.setattr(tls, "have_openssl", lambda: False)
+    assert run_cli(["start"]) == 1 and "not started; nothing changed" in capsys.readouterr().err
+    assert sorted(p.name for p in paths.home().iterdir()) == before and calls == []
+    monkeypatch.setattr(tls, "have_openssl", lambda: True)
+    assert run_cli(["start"]) == 0
+    assert tls.state()["mode"] == "only" and tls.state()["port"] == 9001
+    assert capsys.readouterr().out.splitlines()[0].endswith("https://10.0.0.1:9001")
+
+
 # --- the hub moves to "only" by itself --------------------------------------------------
 
 @pytest.fixture
@@ -122,8 +142,17 @@ def test_every_machine_on_https_closes_plain_http_once(hub):
     assert tls.auto_only(hub) == []  # once
 
 
+def plain_device(store, name, legacy=False, used_ago=0.0):
+    """A device used without a bridge (plain http): a CLI-only machine, or the shared token."""
+    _, token = person(store, name)
+    dev = store.authenticate(token).device_id
+    with store.lock:
+        store.db.execute("UPDATE devices SET legacy=?, host=?, last_used=? WHERE id=?",
+                         (int(legacy), f"box-{name}", store.clock() - used_ago, dev))
+
+
 @pytest.mark.parametrize("case", ["straggler", "offline_on_http", "rotation", "no_machines",
-                                  "old_pin", "use_http"])
+                                  "old_pin", "use_http", "shared_token", "no_bridge"])
 def test_no_switch_while_anyone_could_be_cut_off(hub, case):
     if case != "no_machines":
         machine(hub, "alice")
@@ -137,8 +166,27 @@ def test_no_switch_while_anyone_could_be_cut_off(hub, case):
         tls.make_certificate(["localhost"], ["127.0.0.1"], next_=True)
     if case == "use_http":  # a hub moving its machines back (the old off's first stage)
         tls.save_state({**tls.state(), "use": "http"})
+    if case == "shared_token":  # the 0.1 shared token, on and used within the hour
+        plain_device(hub, "old", legacy=True)
+    if case == "no_bridge":
+        plain_device(hub, "cli")
     assert tls.auto_only(hub) == []
     assert tls.state()["mode"] == "both"
+
+
+def test_plain_users_show_in_status_and_old_ones_do_not_block(hub):
+    machine(hub, "alice")
+    plain_device(hub, "cli")
+    plain_device(hub, "gone", used_ago=2 * tls.ONLINE_S)  # not used lately: not counted
+    plain_device(hub, "old", legacy=True)
+    hub.set_legacy_enabled(False, "test")  # the shared token is off: it cannot be used
+    out = []
+    tls.admin("status", hub, log=out.append)
+    assert "  box-cli (cli, no bridge): http" in out and not any("gone" in x or "shared" in x for x in out)
+    assert tls.auto_only(hub) == []
+    with hub.lock:
+        hub.db.execute("UPDATE devices SET last_used=? WHERE host='box-cli'", (hub.clock() - 2 * tls.ONLINE_S,))
+    assert len(tls.auto_only(hub)) == 1 and tls.state()["mode"] == "only"
 
 
 def test_the_hub_tick_switches_and_tells_the_admins(hub):

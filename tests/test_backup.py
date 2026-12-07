@@ -287,3 +287,38 @@ def test_restore_failed_move_aside_keeps_current_data(hub, monkeypatch):
     assert (hub / "files" / "a.txt").read_text() == "current"
     assert (hub / "hub.db.before-restore").read_text() == "older"
     assert not (hub / "hub.db.before-restore.old").exists()
+
+
+def test_restore_round_trip_keeps_the_hub_s_certificate(hub, monkeypatch):
+    """hub.json (the tls state) and tls/ (certificate, keys, CA) come back as they were, keys
+    0600, so a restored hub serves the certificate its machines pinned."""
+    monkeypatch.setattr(backup.shutil, "which", lambda n: None)
+    state = '{"port": 8765, "tls": {"mode": "only", "use": "https", "port": 8766}}'
+    (hub / "hub.json").write_text(state)
+    tls_dir = hub / "tls"
+    tls_dir.mkdir(mode=0o700)
+    for name in ("hub.crt", "hub.key", "ca.crt", "ca.key"):
+        (tls_dir / name).write_text(f"{name} v1")
+        if name.endswith(".key"):
+            (tls_dir / name).chmod(0o600)
+    path, _ = backup.make(hub, fake_run([]))
+    (hub / "hub.json").write_text('{"port": 8765}')  # changed after the backup
+    (tls_dir / "hub.key").write_text("hub.key v2")
+    assert backup.restore(hub, path, fake_run([]), out=lambda l: None) == 0
+    assert (hub / "hub.json").read_text() == state
+    for name in ("hub.crt", "hub.key", "ca.crt", "ca.key"):
+        assert (hub / "tls" / name).read_text() == f"{name} v1"
+    for name in ("hub.key", "ca.key"):
+        assert (hub / "tls" / name).stat().st_mode & 0o077 == 0
+    assert (hub / "tls").stat().st_mode & 0o077 == 0
+    assert (hub / "tls.before-restore" / "hub.key").read_text() == "hub.key v2"
+
+
+def test_an_older_backup_leaves_hub_json_and_tls_alone(hub, monkeypatch):
+    monkeypatch.setattr(backup.shutil, "which", lambda n: None)
+    path, _ = backup.make(hub, fake_run([]))  # no hub.json, no tls/ yet
+    (hub / "hub.json").write_text('{"port": 9000}')
+    (hub / "tls").mkdir()
+    (hub / "tls" / "hub.crt").write_text("x")
+    assert backup.restore(hub, path, fake_run([]), out=lambda l: None) == 0
+    assert (hub / "hub.json").read_text() == '{"port": 9000}' and (hub / "tls" / "hub.crt").exists()

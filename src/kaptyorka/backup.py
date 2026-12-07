@@ -12,6 +12,8 @@ from typing import Callable, Tuple
 from kaptyorka import service
 
 _SAFE = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}
+KEPT_DIRS = ("files", "tls")
+ENTRIES = ("hub.db", "hub.json", *KEPT_DIRS)
 DEST = re.compile(r"[^@\s:-][^@\s:]*@[^@\s:]+:\S+")
 
 
@@ -33,7 +35,9 @@ def _fail(r, cmd: str) -> RuntimeError:
 
 
 def make(home: Path, run: Callable = subprocess.run, now: Callable = time.time) -> Tuple[Path, bool]:
-    """Write a tar of hub.db and files/ into a temp folder; encrypt it when gpg is installed."""
+    """Write a tar of hub.db, files/, hub.json and tls/ (the hub's certificate and keys, so a
+    restored hub keeps the certificate its machines pinned) into a temp folder; encrypt it
+    when gpg is installed."""
     stamp = time.strftime("%Y%m%d-%H%M", time.localtime(now()))
     out = Path(tempfile.mkdtemp(prefix="kaptyorka-backup-"))
     try:
@@ -59,8 +63,11 @@ def _make(home: Path, run: Callable, out: Path, stamp: str) -> Tuple[Path, bool]
     with tarfile.open(tar, "w") as t:
         if (stage / "hub.db").exists():
             t.add(stage / "hub.db", arcname="hub.db")
-        if (home / "files").is_dir():
-            t.add(home / "files", arcname="files")
+        for name in KEPT_DIRS:
+            if (home / name).is_dir():
+                t.add(home / name, arcname=name)  # modes kept: the keys stay 0600
+        if (home / "hub.json").is_file():
+            t.add(home / "hub.json", arcname="hub.json")
     shutil.rmtree(stage)
     if not shutil.which("gpg"):
         return tar, False
@@ -114,7 +121,9 @@ def _swap_in(home: Path, new: Path) -> None:
     then delete the older *.before-restore copies. On failure, put everything back."""
     done = []  # steps that really happened: ("park", aside, prev) or ("move", path, aside)
     try:
-        for name in ("hub.db", "hub.db-wal", "hub.db-shm", "files"):
+        # hub.json and tls/ only when the backup has them (an older backup leaves them alone)
+        extra = [n for n in ("hub.json", "tls") if (new / n).exists()]
+        for name in ("hub.db", "hub.db-wal", "hub.db-shm", "files", *extra):
             path, aside = home / name, home / f"{name}.before-restore"
             if not path.exists():
                 continue
@@ -126,8 +135,9 @@ def _swap_in(home: Path, new: Path) -> None:
             path.rename(aside)
             done.append(("move", path, aside))
         (new / "hub.db").rename(home / "hub.db")
-        if (new / "files").is_dir():
-            (new / "files").rename(home / "files")
+        for name in ("files", *extra):
+            if (new / name).exists():
+                (new / name).rename(home / name)
     except BaseException:
         for kind, x, y in reversed(done):
             try:
@@ -178,7 +188,8 @@ def restore(home: Path, file: Path, run: Callable = subprocess.run, out: Callabl
                 for m in members:
                     parts = Path(m.name).parts
                     if (m.name.startswith("/") or ".." in parts or not parts
-                            or parts[0] not in ("hub.db", "files") or not (m.isfile() or m.isdir())):
+                            or parts[0] not in ENTRIES or not (m.isfile() or m.isdir())
+                            or (len(parts) == 1 and parts[0] in ("hub.db", "hub.json") and not m.isfile())):
                         out(f"restore: unexpected entry {m.name!r} in {file.name}")
                         return 1
                 if not any(m.name == "hub.db" and m.isfile() for m in members):
@@ -186,6 +197,8 @@ def restore(home: Path, file: Path, run: Callable = subprocess.run, out: Callabl
                     return 1
                 for m in members:
                     t.extract(m, new, **_SAFE)
+            if (new / "tls").is_dir():  # extract leaves a folder's own mode to the umask
+                (new / "tls").chmod(0o700)
         except (tarfile.TarError, OSError) as e:
             out(f"restore: cannot read {file.name}: {e}")
             return 1

@@ -792,8 +792,10 @@ def _units(monkeypatch, **active):
 
 
 def _hub_json(port=8765, host=None, manager=True):
+    """A hub that already runs here (made before encryption was mandatory): hub.json, hub.db."""
     paths.home().mkdir(parents=True, exist_ok=True)
     (paths.home() / "hub.json").write_text(json.dumps({"port": port, "host": host, "manager": manager}))
+    (paths.home() / "hub.db").touch()
 
 
 def test_start_twice_does_not_restart(monkeypatch, home, capsys):

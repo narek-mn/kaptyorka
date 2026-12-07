@@ -83,7 +83,24 @@ def save_state(st: Optional[dict]) -> None:
         saved.pop("tls", None)
     else:
         saved["tls"] = st
-    (paths.home() / "hub.json").write_text(json.dumps(saved))
+    write_hub_json(saved)
+
+
+def write_hub_json(saved: dict) -> None:
+    """hub.json in one step (a temp file, then rename): the hub's tick writes it unattended
+    while every plain http request reads it (http_guard)."""
+    home = paths.home()
+    fd, tmp = tempfile.mkstemp(dir=home, prefix=".hub.json.")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(saved))
+        os.replace(tmp, home / "hub.json")
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def fingerprint(der: bytes) -> str:
@@ -155,8 +172,8 @@ def expires(path: Path, run: Callable = subprocess.run) -> Optional[float]:
 def default_names(host: Optional[str] = None) -> Tuple[List[str], List[str]]:
     """What the server certificate names: this computer's name, localhost, its addresses (and
     `host`, the address `kaptyorka start --host` gives people)."""
-    host = socket.gethostname()
-    names = [host, host.split(".")[0], "localhost"]
+    me = socket.gethostname()
+    names = [me, me.split(".")[0], "localhost"]
     ips = ["127.0.0.1"]
     try:
         ips.append(paths.outbound_ip())
@@ -471,6 +488,28 @@ def machines(store) -> List[dict]:
     return sorted(out, key=lambda m: m["who"])
 
 
+def plain_users(store) -> List[str]:
+    """Who used the hub within ONLINE_S without a bridge, so over plain http and with no way to
+    follow a move: the 0.1 shared token while it is on, and any other device (not a personal
+    laptop, not the manager's) that has never had a bridge."""
+    since = store.clock() - ONLINE_S
+    out = []
+    with store.lock:
+        if store._legacy_enabled() and store.db.execute(
+                "SELECT 1 FROM devices WHERE legacy=1 AND revoked_at IS NULL AND last_used>?",
+                (since,)).fetchone():
+            out.append("the shared token (kaptyorka 0.1)")
+        rows = store.db.execute(
+            "SELECT p.name AS person, d.name, d.host, d.os_user FROM devices d"
+            " JOIN people p ON p.id=d.person_id WHERE d.revoked_at IS NULL AND d.legacy=0"
+            " AND d.mode!='personal' AND d.bridge_seen IS NULL AND d.last_used>?"
+            " AND p.role!='manager'", (since,)).fetchall()
+    for r in rows:
+        where = f"{r['os_user']}@{r['host']}" if r["os_user"] and r["host"] else r["host"] or r["name"]
+        out.append(f"{where} ({r['person']}, no bridge)")
+    return sorted(out)
+
+
 def _short(fp: Optional[str]) -> str:
     return (fp or "")[:16]
 
@@ -499,6 +538,8 @@ def admin(action: str, store, force: bool = False, port: Optional[int] = None,
             has = "next pinned" if next_fp and _short(next_fp) in m["pins"] else \
                 "pinned" if cur_fp and _short(cur_fp) in m["pins"] else "no pin"
             log(f"  {m['who']}: {m['scheme']}, {has}{'' if m['online'] else ', offline'}")
+        for who in plain_users(store):
+            log(f"  {who}: http")
         return 0
     if action == "ca":
         ca = tls_dir() / "ca.crt"
@@ -566,8 +607,9 @@ def admin(action: str, store, force: bool = False, port: Optional[int] = None,
 
 def auto_only(store) -> List[str]:
     """The hub's tick: in mode both with https used, no next certificate announced (no rotation
-    under way), and every machine `kaptyorka tls status` lists, online or not, on https with
-    the current certificate pinned, plain http closes by itself (as `kaptyorka tls only`). The
+    under way), every machine `kaptyorka tls status` lists, online or not, on https with the
+    current certificate pinned, and nobody on plain http without a bridge (plain_users), plain
+    http closes by itself (as `kaptyorka tls only`). The
     admins' line, once; nothing otherwise. No machines: nothing (a new hub starts in only)."""
     st = state()
     if st["mode"] != "both" or st.get("use") != "https" or files(True)[0].exists():
@@ -575,6 +617,8 @@ def auto_only(store) -> List[str]:
     fp = cert_fingerprint(files()[0])
     ms = machines(store)
     if not fp or not ms or any(m["scheme"] != "https" or _short(fp) not in m["pins"] for m in ms):
+        return []
+    if plain_users(store):  # they would be cut off without a way to follow
         return []
     save_state({**st, "mode": "only"})
     return [f"all {len(ms)} machines use encrypted connections now, so the hub closed plain http"

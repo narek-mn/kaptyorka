@@ -882,7 +882,7 @@ What can go wrong:
 
 ## Backup
 
-`kaptyorka backup <user@host:path>` copies the hub's data (`hub.db` and `files/`) to another machine over ssh. When `gpg` is installed the copy is encrypted. The passphrase is in `~/.kaptyorka/backup-pass`: keep a copy of it somewhere else, or the backup cannot be opened. Without `gpg` the copy is a plain tar, and the command says so.
+`kaptyorka backup <user@host:path>` copies the hub's data (`hub.db`, `files/`, `hub.json` and `tls/`, the hub's certificate and its private keys, so a restored hub keeps the certificate its machines pinned) to another machine over ssh. When `gpg` is installed the copy is encrypted. The passphrase is in `~/.kaptyorka/backup-pass`: keep a copy of it somewhere else, or the backup cannot be opened. Without `gpg` the copy is a plain tar, private keys included, and the command says so: install `gpg` on the hub.
 
 `kaptyorka backup --nightly <user@host:path>` does the same every day at 03:00. It keeps your PATH and home folder, so it finds the same tools. It makes `backup-pass` right away and prints its path, so you can keep a copy before the first night.
 

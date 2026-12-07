@@ -207,9 +207,9 @@ def _start(args) -> int:
         return 1
     from kaptyorka import tls
 
-    # a new hub is encrypted from its first start: openssl is checked before anything is written
-    new_tls = bool(getattr(args, "new_hub", False)) and not isinstance(saved.get("tls"), dict) \
-        and not (paths.home() / "hub.db").exists()
+    # a hub without data yet is new: encrypted from its first start, whatever a leftover unit
+    # or hub.json says; openssl is checked before anything is written
+    new_tls = not (paths.home() / "hub.db").exists() and not isinstance(saved.get("tls"), dict)
     if new_tls and not tls.have_openssl():
         print("not started; nothing changed. A new hub needs openssl for its certificate: install"
               " it (apt install openssl, dnf install openssl, brew install openssl), then run"
@@ -230,8 +230,8 @@ def _start(args) -> int:
             return 1
         saved = {**saved, "tls": {"mode": "only", "use": "https", "port": args.port + 1,
                                   "since": time.time()}}
-        saved_file.write_text(json.dumps({**saved, "port": args.port, "host": args.host,
-                                          "manager": not args.no_manager}))
+        tls.write_hub_json({**saved, "port": args.port, "host": args.host,
+                            "manager": not args.no_manager})
     if (hub_unit is True and not first and args.port == saved.get("port", 8765)
             and args.host == saved.get("host") and (not args.no_manager) == saved.get("manager", True)):
         rc = _already_running(args)  # nothing changed: a restart would drop every agent's stream
@@ -239,8 +239,7 @@ def _start(args) -> int:
         rc = _serve(args)
     if rc == 0:
         keep = {"tls": saved["tls"]} if isinstance(saved.get("tls"), dict) else {}  # kaptyorka tls
-        saved_file.write_text(json.dumps({"port": args.port, "host": args.host,
-                                          "manager": not args.no_manager, **keep}))
+        tls.write_hub_json({"port": args.port, "host": args.host, "manager": not args.no_manager, **keep})
         # a moved hub needs the bridge to read the new address; `stop` may have turned it off
         bridge = service.is_active("kaptyorka-bridge")
         if bridge is False or (args.moved and bridge):
