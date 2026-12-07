@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.1
+
+- **Fixed: the hub machine after `kaptyorka tls on`.** Its own bridge moves to the https port, and `kaptyorka start` (also `--no-manager`) then refused it as another team's hub; `status`, `doctor` and `join` misread it too. The https port now counts as the hub's own while encryption is on.
+
 ## 0.10.0
 
 - **Personal laptop: the same install lines on a Mac.** The README's install lines now pick `shasum -a 256` and python.org's Python (`/Library/Frameworks/Python.framework/Versions/Current/bin/python3`) on a Mac, `sha256sum` and `python3` on Linux, so a Mac needs no hand edits. The signature check, the hash check and "nothing runs before both" are unchanged. The Mac CI runs the lines as written, in zsh, against a local stand-in hub with a throw-away key: a signed installer runs, a changed one or another key's is refused.
