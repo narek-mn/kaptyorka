@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.2
 
 - **Encrypted connections are mandatory.** `kaptyorka start --new-hub` makes the hub's certificate and serves https from the first start (plain http then answers only the hub computer itself), so the page link, the first invite and this machine's own connection are https; without `openssl` it refuses and changes nothing. `kaptyorka tls off` is gone: a broken certificate is fixed with `kaptyorka tls rotate`. A hub moving with `kaptyorka tls on` now closes plain http by itself, and tells the admins, once every machine `kaptyorka tls status` lists (online or offline) is on https with the current certificate and no new certificate is waiting; `kaptyorka tls only` still does it sooner. A hub made earlier keeps working as it is, also without `openssl`; `kaptyorka status` and `start` tell it to run `kaptyorka tls on` once.
 - **Backups keep the hub's certificate.** `kaptyorka backup` now also copies `hub.json` and `tls/` (certificate, private keys, CA; keys stay 0600) and `kaptyorka restore` puts them back, so a restored hub serves https with the certificate its machines pinned. An older backup leaves the current `hub.json` and `tls/` alone. Without `gpg` the keys travel in a plain tar: install `gpg` on the hub.
