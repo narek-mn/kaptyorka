@@ -193,6 +193,21 @@ def fixed_fence(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def fake_openssl_for_new_hubs(request, monkeypatch):
+    """`kaptyorka start --new-hub` makes the hub's certificate: with a fake openssl (fast, and
+    the same with or without openssl installed). tests/test_tls.py uses the real one."""
+    if request.module.__name__.rpartition(".")[2] == "test_tls":
+        return
+    import functools
+
+    from helpers import fake_openssl
+    from kaptyorka import tls
+
+    monkeypatch.setattr(tls, "have_openssl", lambda: True)
+    monkeypatch.setattr(tls, "make_certificate", functools.partial(tls.make_certificate, run=fake_openssl))
+
+
+@pytest.fixture(autouse=True)
 def hub_home(tmp_path, monkeypatch):
     """A hub's tick writes the manager's files under KAPTYORKA_HOME: never the real one."""
     monkeypatch.setenv("KAPTYORKA_HOME", str(tmp_path / "kaptyorka-home"))

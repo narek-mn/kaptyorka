@@ -7,7 +7,7 @@ from unittest import mock
 import json
 import pytest
 
-from kaptyorka import cli, paths, service
+from kaptyorka import cli, paths, service, tls
 from kaptyorka.service import install, unit_text
 
 
@@ -83,16 +83,18 @@ def test_start_makes_admin_device_once_and_joins_this_machine(home, capsys, monk
     shared = (paths.home() / "hub-token").read_text().strip()
     admin = (paths.home() / "admin-token").read_text().strip()
     assert admin != shared
-    page = f"open the page: http://10.0.0.5:9999/#t={admin}  (keep this link private: it signs you in)"
-    assert outs[0] == ["hub running: http://10.0.0.5:9999", page,
+    page = f"open the page: https://10.0.0.5:10000/#t={admin}  (keep this link private: it signs you in)"
+    assert outs[0] == ["hub running: https://10.0.0.5:10000", page,
                        "invite a teammate: kaptyorka invite <name>",
                        "set up the agent tools on this machine too: kaptyorka join", cli.MANAGER_NOTE]
-    assert outs[1] == ["hub started: http://10.0.0.5:9999", page]
+    assert outs[1] == ["hub started: https://10.0.0.5:10000", page]
     assert shared not in "\n".join(outs[0])
     for f in ("hub-token", "admin-token"):
         assert (paths.home() / f).stat().st_mode & 0o777 == 0o600
     cfg = paths.load_config()
-    assert cfg["hub"] == "http://10.0.0.5:9999" and cfg["token"] == admin and cfg["machine"]
+    # encrypted from the start: this machine pins its own hub's certificate
+    assert cfg["hub"] == "https://10.0.0.5:10000" and cfg["token"] == admin and cfg["machine"]
+    assert cfg["hub_plain"] == "http://10.0.0.5:9999" and cfg["hub_pins"] == [tls.cert_fingerprint(tls.files()[0])]
     store = Store(paths.home() / "hub.db")
     p = store.authenticate(admin)
     assert p.is_admin() and not p.legacy and p.device_name == "hub"
@@ -506,7 +508,7 @@ def test_start_again_uses_saved_port_and_host(home, capsys, monkeypatch):
         with pytest.raises(SystemExit):
             run_cli(["start", "--new-hub", *args])
     out = capsys.readouterr().out.splitlines()
-    assert out[0] == "hub running: http://10.0.0.5:9999" and out[5] == "hub started: http://10.0.0.5:9999"
+    assert out[0] == "hub running: https://10.0.0.5:10000" and out[5] == "hub started: https://10.0.0.5:10000"
     assert seen[0] == seen[1] and seen[1][-2:] == ["--port", "9999"]
 
 

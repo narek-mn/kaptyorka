@@ -827,6 +827,13 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
                     tell(f"web:{name}", text)
         except Exception as e:
             print(f"kaptyorka: compatibility news failed: {e}", flush=True)
+        try:  # every machine moved to https: plain http closes by itself
+            for text in tls.auto_only(store):
+                store.log_add("hub", "tls", text[:500])
+                for name in admin_ops.admins(store):
+                    tell(f"web:{name}", text)
+        except Exception as e:
+            print(f"kaptyorka: encryption check failed: {e}", flush=True)
 
     def manager_secret(principal: Principal, *texts: str) -> None:
         """The manager never stores or repeats a secret: a text it writes (a note, its task

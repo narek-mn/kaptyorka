@@ -871,8 +871,8 @@ def test_first_start_output(monkeypatch, home, capsys):
     assert entry_with_exit(["start", "--new-hub"]) in (0, None)
     out, err = capsys.readouterr()
     lines = out.splitlines()
-    assert lines[0] == "hub running: http://10.0.0.1:8765"
-    assert lines[1].startswith("open the page: http://10.0.0.1:8765/#t=") and "keep this link private" in lines[1]
+    assert lines[0] == "hub running: https://10.0.0.1:8766"  # encrypted from the start
+    assert lines[1].startswith("open the page: https://10.0.0.1:8766/#t=") and "keep this link private" in lines[1]
     assert lines[2] == "invite a teammate: kaptyorka invite <name>"
     assert lines[3] == "set up the agent tools on this machine too: kaptyorka join"
     assert lines[4] == cli.MANAGER_NOTE
@@ -920,7 +920,8 @@ def test_restart_output_is_one_line(monkeypatch, home, capsys):
     _hub_json(port=8765)
     assert entry_with_exit(["start", "--port", "9001"]) in (0, None)
     out = capsys.readouterr().out.splitlines()
-    assert out[0] == "hub restarted: http://10.0.0.1:9001" and len(out) == 2
+    assert out[0] == "hub restarted: http://10.0.0.1:9001" and len(out) == 3
+    assert out[2] == cli.TLS_OFF  # a hub made before encryption was mandatory
     assert "MANAGER" not in "".join(out) and "manager:" not in "".join(out)
 
 
@@ -1131,7 +1132,7 @@ def test_status_hub_machine_with_manager_asleep(monkeypatch, home, capsys):
     monkeypatch.setattr(http, "request", lambda *a, **k: (200, {"manager_state": "asleep", "manager_reason": ""}))
     assert entry_with_exit(["status"]) == 0
     assert capsys.readouterr().out == ("joined to http://10.0.0.1:8765 as box-1\nbridge: running\n"
-                                       "hub: running\nmanager: asleep\n"
+                                       f"hub: running\n{cli.TLS_OFF}\nmanager: asleep\n"
                                        "open your page: kaptyorka page\n")
 
 
@@ -1206,7 +1207,7 @@ def test_status_foreground_hub_counts_as_running(monkeypatch, home, capsys):
     _units(monkeypatch, bridge=True, hub=False)
     monkeypatch.setattr(http, "request", lambda *a, **k: (200, {"manager_state": "up", "manager_reason": ""}))
     assert entry_with_exit(["status"]) == 0
-    assert capsys.readouterr().out.splitlines()[2:] == ["hub: running", "manager: running",
+    assert capsys.readouterr().out.splitlines()[2:] == ["hub: running", cli.TLS_OFF, "manager: running",
                                                        "open your page: kaptyorka page"]
 
 

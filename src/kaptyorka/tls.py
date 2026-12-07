@@ -1,4 +1,4 @@
-"""Encrypted connections to the hub, optional (docs/superpowers/specs/2026-11-25-hub-tls.md).
+"""Encrypted connections to the hub, always on for a new hub (docs/superpowers/specs/2026-11-25-hub-tls.md).
 
 The hub makes its own small certificate authority and a server certificate signed by it
 (`openssl`, on the hub machine only). Machines never trust a CA: they pin the server
@@ -7,10 +7,13 @@ certificate's SHA-256 fingerprint, which reaches them inside the invite link
 heartbeat answer signed with its own signing secret. Browsers either accept the certificate
 once or install the hub's CA (`kaptyorka tls ca`).
 
-The hub's mode, in hub.json "tls" (plain http stays the default):
-- off: http only.
+The hub's mode, in hub.json "tls". `kaptyorka start --new-hub` goes straight to "only" (no
+machine has joined yet); there is no way back to off.
+- off: http only; a hub made before encryption was mandatory, until `kaptyorka tls on`.
 - both: http on the usual port and https on the TLS port; the heartbeat answer tells each
   bridge which to use ("use"), and a bridge moves only after a pinned call to the other works.
+  Once every machine uses https with the current certificate, the hub moves to "only" itself
+  (`auto_only`).
 - only: https; the http port still serves this computer itself (127.0.0.1: the manager), and
   answers anything else with "moved" (a browser's plain GET is sent to https). A machine that
   was off during the move needs a new invite link: a fingerprint learned over plain http could
@@ -23,6 +26,7 @@ import hmac
 import json
 import os
 import re
+import shutil
 import socket
 import ssl
 import subprocess
@@ -102,6 +106,10 @@ def _openssl(args: List[str], run: Callable) -> None:
         raise RuntimeError(f"openssl {args[0]} failed: {(r.stderr or r.stdout).strip()[:300]}")
 
 
+def have_openssl() -> bool:
+    return shutil.which("openssl") is not None
+
+
 def make_certificate(names: List[str], ips: List[str], next_: bool = False,
                      run: Callable = subprocess.run) -> str:
     """The hub's CA (once, kept) and a server certificate signed by it for these names and
@@ -144,8 +152,9 @@ def expires(path: Path, run: Callable = subprocess.run) -> Optional[float]:
         return None
 
 
-def default_names() -> Tuple[List[str], List[str]]:
-    """What the server certificate names: this computer's name, localhost, its addresses."""
+def default_names(host: Optional[str] = None) -> Tuple[List[str], List[str]]:
+    """What the server certificate names: this computer's name, localhost, its addresses (and
+    `host`, the address `kaptyorka start --host` gives people)."""
     host = socket.gethostname()
     names = [host, host.split(".")[0], "localhost"]
     ips = ["127.0.0.1"]
@@ -153,9 +162,9 @@ def default_names() -> Tuple[List[str], List[str]]:
         ips.append(paths.outbound_ip())
     except Exception:
         pass
-    saved = _hub_json().get("host")
-    if saved:
-        (ips if re.fullmatch(r"[\d.]+|[0-9a-fA-F:]+", saved) else names).append(saved)
+    for saved in (host, _hub_json().get("host")):
+        if saved:
+            (ips if re.fullmatch(r"[\d.]+|[0-9a-fA-F:]+", saved) else names).append(saved)
     return names, ips
 
 
@@ -469,7 +478,8 @@ def _short(fp: Optional[str]) -> str:
 def admin(action: str, store, force: bool = False, port: Optional[int] = None,
           restart: Callable[[], None] = lambda: None, log: Callable[[str], None] = print,
           run: Callable = subprocess.run) -> int:
-    """`kaptyorka tls status|on|only|off|rotate|ca` on the hub machine."""
+    """`kaptyorka tls status|on|only|rotate|ca` on the hub machine (there is no off: an off
+    state is only a hub made before encryption was mandatory)."""
     st, now = state(), time.time()
     crt, nxt = files()[0], files(True)[0]
     cur_fp, next_fp = cert_fingerprint(crt), cert_fingerprint(nxt)
@@ -512,7 +522,8 @@ def admin(action: str, store, force: bool = False, port: Optional[int] = None,
         restart()
         log(f"https on port {tport} beside http on {plain_port}. Each machine's bridge moves on its"
             " next heartbeat, after a test call with the pinned certificate works.")
-        log("next: `kaptyorka tls status` until every machine says https, then `kaptyorka tls only`")
+        log("the hub closes plain http by itself once `kaptyorka tls status` shows every machine on"
+            " https (or `kaptyorka tls only` before that)")
         return 0
     if action == "only":
         if st["mode"] == "off" or st.get("use") != "https":
@@ -525,24 +536,7 @@ def admin(action: str, store, force: bool = False, port: Optional[int] = None,
             return 1
         save_state({**st, "mode": "only"})
         log("plain http now serves only this computer; others are told the hub moved (a browser"
-            " is sent to https). Undo: `kaptyorka tls off`")
-        return 0
-    if action == "off":
-        if st["mode"] == "off":
-            log("already off")
-            return 0
-        if st.get("use") == "https":
-            save_state({**st, "mode": "both", "use": "http"})
-            log("plain http is open again and machines move back on their next heartbeat; run"
-                " `kaptyorka tls off` again once `kaptyorka tls status` shows them on http")
-            return 0
-        behind = [m["who"] for m in ms if m["online"] and m["scheme"] == "https"]
-        if behind and not force:
-            log("still on https: " + ", ".join(behind) + ". Wait a minute, or --force")
-            return 1
-        save_state(None)
-        restart()
-        log("off: plain http only, as before. The certificate is kept for a later `kaptyorka tls on`")
+            " is sent to https)")
         return 0
     if action == "rotate":
         if not cur_fp:
@@ -568,6 +562,24 @@ def admin(action: str, store, force: bool = False, port: Optional[int] = None,
         return 0
     log(f"unknown action {action}")
     return 2
+
+
+def auto_only(store) -> List[str]:
+    """The hub's tick: in mode both with https used, no next certificate announced (no rotation
+    under way), and every machine `kaptyorka tls status` lists, online or not, on https with
+    the current certificate pinned, plain http closes by itself (as `kaptyorka tls only`). The
+    admins' line, once; nothing otherwise. No machines: nothing (a new hub starts in only)."""
+    st = state()
+    if st["mode"] != "both" or st.get("use") != "https" or files(True)[0].exists():
+        return []
+    fp = cert_fingerprint(files()[0])
+    ms = machines(store)
+    if not fp or not ms or any(m["scheme"] != "https" or _short(fp) not in m["pins"] for m in ms):
+        return []
+    save_state({**st, "mode": "only"})
+    return [f"all {len(ms)} machines use encrypted connections now, so the hub closed plain http"
+            " to other computers by itself (as `kaptyorka tls only`). A machine that was not on"
+            " the list needs a new invite link"]
 
 
 _end_cache: dict = {}

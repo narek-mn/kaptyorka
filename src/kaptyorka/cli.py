@@ -75,7 +75,7 @@ def _serve(args) -> int:
         _purge_personal(store)
         from kaptyorka import tls
 
-        # plain http, and https beside it once `kaptyorka tls on` ran (tls.py); open agent
+        # plain http, and https beside it (a new hub's from its first start; tls.py); open agent
         # streams must not hold up a stop
         tls.run(tls.servers(app, args.port, log_level="warning", timeout_graceful_shutdown=3))
         return 0
@@ -103,10 +103,16 @@ def _serve(args) -> int:
     finally:
         store.close()
     cfg = paths.load_config()
-    # this machine's own config stays on plain http here: its bridge moves it to https
-    # itself, with the pins, when the hub announces it (tls.follow)
+    # on a hub moving with `kaptyorka tls on` this machine's own config stays on plain http:
+    # its bridge moves it to https itself, with the pins, when the hub announces it (tls.follow)
     if not cfg.get("hub") or not cfg.get("token"):  # this machine joins as the admin
-        paths.save_config({"hub": plain, "token": admin, "machine": _default_name()})
+        from kaptyorka import tls
+
+        # a new hub serves other addresses over https only: this machine pins it from the start
+        fp = tls.cert_fingerprint(tls.files()[0]) if url.startswith("https://") else None
+        paths.save_config({"hub": url, "token": admin, "machine": _default_name(),
+                           "hub_pins": [fp], "hub_plain": plain} if fp else
+                          {"hub": plain, "token": admin, "machine": _default_name()})
     elif cfg["hub"].rstrip("/") == getattr(args, "old_url", None) and cfg["hub"].rstrip("/") != plain:
         paths.save_config({**cfg, "hub": plain})  # this machine's own hub moved: follow it
         args.moved = True
@@ -120,8 +126,12 @@ def _serve(args) -> int:
     else:
         print(f"hub {'restarted' if was_running else 'started'}: {url}")
         print(PAGE_LINK.format(url=url, token=admin))
+    if not url.startswith("https://"):
+        print(TLS_OFF)
     return 0
 
+
+TLS_OFF = "tls: off; turn on encrypted connections once: kaptyorka tls on"
 
 RECOVER = ("Lost every admin? On the hub machine run"
            " `kaptyorka people role <you> admin --hub-key`.")
@@ -195,6 +205,16 @@ def _start(args) -> int:
             and not (paths.home() / "hub.db").exists():
         print(NEW_HUB_NOTE, file=sys.stderr)
         return 1
+    from kaptyorka import tls
+
+    # a new hub is encrypted from its first start: openssl is checked before anything is written
+    new_tls = bool(getattr(args, "new_hub", False)) and not isinstance(saved.get("tls"), dict) \
+        and not (paths.home() / "hub.db").exists()
+    if new_tls and not tls.have_openssl():
+        print("not started; nothing changed. A new hub needs openssl for its certificate: install"
+              " it (apt install openssl, dnf install openssl, brew install openssl), then run"
+              " kaptyorka start --new-hub again", file=sys.stderr)
+        return 1
     args.port = args.port or saved.get("port", 8765)
     args.host = args.host or saved.get("host")
     args.foreground = False
@@ -202,6 +222,16 @@ def _start(args) -> int:
     args.first_start = first
     args.old_url = f"http://{saved.get('host') or _outbound_ip()}:{saved.get('port', 8765)}" if saved else None
     args.moved = False
+    if new_tls:  # straight to "only": no machine has joined yet, so none has to move
+        try:
+            tls.make_certificate(*tls.default_names(args.host))
+        except RuntimeError as e:
+            print(f"not started: {e}", file=sys.stderr)
+            return 1
+        saved = {**saved, "tls": {"mode": "only", "use": "https", "port": args.port + 1,
+                                  "since": time.time()}}
+        saved_file.write_text(json.dumps({**saved, "port": args.port, "host": args.host,
+                                          "manager": not args.no_manager}))
     if (hub_unit is True and not first and args.port == saved.get("port", 8765)
             and args.host == saved.get("host") and (not args.no_manager) == saved.get("manager", True)):
         rc = _already_running(args)  # nothing changed: a restart would drop every agent's stream
@@ -404,6 +434,8 @@ def _status_of(cfg: dict) -> int:
         st = tls.state()
         if st["mode"] != "off":  # encrypted connections (kaptyorka tls status for each machine)
             print(f"tls: {st['mode']}, machines use {st.get('use')}, https on port {st['port']}")
+        else:  # a hub made before encryption was mandatory
+            print(TLS_OFF)
     if got[0] == 401:
         said = got[1] if isinstance(got[1], str) and got[1] != "unauthorized" else ""
         print(f"hub: {said}" if said else "hub: refused this machine's token (ask your admin for a new invite link, "
@@ -1556,8 +1588,8 @@ def entry() -> None:
     rs = sub.add_parser("restore", help="put a backup file back (stop the hub first)")
     rs.add_argument("file", help="the backup file")
     rs.set_defaults(run=_restore)
-    tl = sub.add_parser("tls", help="encrypted connections to this machine's hub (optional): status, on, only, off, rotate, ca")
-    tl.add_argument("action", choices=["status", "on", "only", "off", "rotate", "ca"], nargs="?", default="status")
+    tl = sub.add_parser("tls", help="encrypted connections to this machine's hub: status, on, only, rotate, ca")
+    tl.add_argument("action", choices=["status", "on", "only", "rotate", "ca"], nargs="?", default="status")
     tl.add_argument("--force", action="store_true", help="go on although some machines have not moved yet")
     tl.add_argument("--port", type=int, help="the https port for `on` (default: the hub's port + 1)")
     tl.set_defaults(run=_tls)

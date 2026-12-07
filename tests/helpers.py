@@ -372,3 +372,20 @@ def fenced(text: str, what: str = "message", strict: bool = False) -> str:
     from conftest import FENCE
     from kaptyorka.secure.kap_fence import fence
     return fence(text, what, boundary=FENCE, strict=strict)
+
+
+def fake_openssl(cmd, **kw):
+    """Stands in for `openssl` in tls.make_certificate: every -out/-keyout file gets a small
+    PEM whose fingerprint depends on its path and a counter (a new certificate, a new
+    fingerprint)."""
+    import base64
+    import subprocess
+    from pathlib import Path
+
+    fake_openssl.n = getattr(fake_openssl, "n", 0) + 1
+    for flag in ("-out", "-keyout"):
+        if flag in cmd:
+            out = Path(cmd[cmd.index(flag) + 1])
+            body = base64.encodebytes(f"{out}:{fake_openssl.n}".encode()).decode()
+            out.write_text(f"-----BEGIN CERTIFICATE-----\n{body}-----END CERTIFICATE-----\n")
+    return subprocess.CompletedProcess(cmd, 0, "", "")

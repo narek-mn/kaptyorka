@@ -2,7 +2,7 @@
 `openssl`, machines pinning its fingerprint (join from an invite link, heartbeat, the MCP
 shim's tool call), a browser that installed the hub's CA, a wrong fingerprint refused before
 anything is sent, the move announced then followed (fake clock for the signature's age),
-plain http in "only" mode, rollback and rotation. Never the real ~/.kaptyorka or hub."""
+plain http in "only" mode and rotation. Never the real ~/.kaptyorka or hub."""
 import json
 import shutil
 import socket
@@ -144,7 +144,7 @@ def beat(cfg, pins=None):
         "facts": {"host": "box-1", "os_user": "u", **tls.machine_facts(cfg)}}, pins=pins)
 
 
-def test_announce_then_follow_then_only_then_rollback(sandbox):
+def test_announce_then_follow_then_only(sandbox):
     cfg = _bridge(sandbox, sandbox.plain)
     status, answer = beat(cfg)
     a = answer["tls"]
@@ -165,25 +165,6 @@ def test_announce_then_follow_then_only_then_rollback(sandbox):
     # ...and anything else is told it moved; a browser's plain GET goes to https
     assert _asgi(sandbox, "POST", "/bridge/heartbeat", auth=True) == (403, None)
     assert _asgi(sandbox, "GET", "/settings", auth=False) == (301, f"https://10.0.0.5:{sandbox.tport}/settings")
-    # rollback: machines move back to plain http, then off
-    assert tls.admin("off", sandbox.store, log=logs.append) == 0
-    assert tls.state()["use"] == "http"
-    status, answer = beat(cfg)
-    cfg = tls.follow(cfg, answer, logs.append)
-    assert cfg["hub"] == sandbox.plain
-    assert beat(cfg)[0] == 200  # reports itself on http now
-    assert tls.admin("off", sandbox.store, log=logs.append) == 0
-    assert tls.state() == {"mode": "off"} and "tls" not in beat(cfg)[1]
-
-
-def test_off_waits_for_machines_still_on_https(sandbox):
-    cfg = _bridge(sandbox, sandbox.plain)
-    cfg = tls.follow(cfg, beat(cfg)[1], lambda m: None)
-    beat(cfg)  # it reports https
-    out = []
-    assert tls.admin("off", sandbox.store, log=out.append) == 0  # back to http first
-    assert tls.admin("off", sandbox.store, log=out.append) == 1 and "still on https: u@box-1" in out[-1]
-    assert tls.admin("off", sandbox.store, force=True, log=out.append) == 0
 
 
 def test_only_waits_for_machines_still_on_http(sandbox):
@@ -275,7 +256,7 @@ def test_the_admins_hear_once_before_the_certificate_ends(sandbox):
     assert tls.expiry_news(sandbox.store, end - 9 * 86400) == []  # once per certificate
 
 
-def test_off_is_the_default_and_says_nothing(home):
+def test_an_old_hub_that_never_ran_tls_on_says_nothing(home):
     assert tls.state() == {"mode": "off"}
     assert tls.announcement("key", "10.0.0.5:8765", time.time()) is None
     assert tls.base_url("http", "10.0.0.5:8765") == "http://10.0.0.5:8765"
