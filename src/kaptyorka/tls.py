@@ -503,6 +503,7 @@ def plain_users(store) -> List[str]:
             "SELECT p.name AS person, d.name, d.host, d.os_user FROM devices d"
             " JOIN people p ON p.id=d.person_id WHERE d.revoked_at IS NULL AND d.legacy=0"
             " AND d.mode!='personal' AND d.bridge_seen IS NULL AND d.last_used>?"
+            " AND d.expires IS NULL AND d.id NOT IN (SELECT device_id FROM gitlab_sessions)"  # a machine, not a browser
             " AND p.role!='manager'", (since,)).fetchall()
     for r in rows:
         where = f"{r['os_user']}@{r['host']}" if r["os_user"] and r["host"] else r["host"] or r["name"]

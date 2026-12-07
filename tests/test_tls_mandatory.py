@@ -180,9 +180,16 @@ def test_plain_users_show_in_status_and_old_ones_do_not_block(hub):
     plain_device(hub, "gone", used_ago=2 * tls.ONLINE_S)  # not used lately: not counted
     plain_device(hub, "old", legacy=True)
     hub.set_legacy_enabled(False, "test")  # the shared token is off: it cannot be used
+    plain_device(hub, "web")  # a GitLab browser sign-in, used just now: a browser, not a machine
+    with hub.lock:
+        dev = hub.db.execute("SELECT id, person_id FROM devices WHERE host='box-web'").fetchone()
+        hub.db.execute("UPDATE devices SET expires=? WHERE id=?", (hub.clock() + 86400, dev[0]))
+        hub.db.execute("INSERT INTO gitlab_sessions (device_id, person_id, gitlab_id, refresh, checked)"
+                       " VALUES (?, ?, 1, 'r', ?)", (dev[0], dev[1], hub.clock()))
     out = []
     tls.admin("status", hub, log=out.append)
-    assert "  box-cli (cli, no bridge): http" in out and not any("gone" in x or "shared" in x for x in out)
+    assert "  box-cli (cli, no bridge): http" in out
+    assert not any("gone" in x or "shared" in x or "web" in x for x in out)
     assert tls.auto_only(hub) == []
     with hub.lock:
         hub.db.execute("UPDATE devices SET last_used=? WHERE host='box-cli'", (hub.clock() - 2 * tls.ONLINE_S,))
