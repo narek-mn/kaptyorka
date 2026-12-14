@@ -1,87 +1,87 @@
 # The box as an SSH host (`box`) for GUI apps (design spec, 2026-12-14)
 
-Status: design only, no code. Goal (approved): GUI apps (Orca, Claude desktop's Code tab, the
-Codex app, Cursor/VS Code Remote-SSH) open a team folder through an SSH host `box`, so their agents
-run in the box and are on the hub. Linux first (Ubuntu 24.04, OpenSSH 9.6, systemd 255). Names:
+Status: Linux part built (`kap_sshhost.py`, `kap_sshgate.py`, `kap_sshconf.py`, the box helper's
+claude door; container test `tests/secure/slice-ssh.sh`). macOS: not yet (`kaptyorka ssh` says so).
+This version takes in the security review's binding changes (no root door, a cheap pre-login step,
+openssh-server kept off port 22, app terminals, a per-app gate, server-side forwarding rules, the
+person's side, the hub path). Goal: GUI apps open a team folder through an SSH host `box`, so their
+agents run in the box and are on the hub. Allowed apps: **Orca** and the **Codex app**. Refused:
+Claude desktop, VS Code, Cursor. Linux first (Ubuntu 24.04, OpenSSH 9.6, systemd 255). Names:
 `alice`, box user `kap-alice`, `bob`, `proj-a`. "v2 4.4" = `~/field-sync/secure-design/07-design-v2.md`.
 
 The v2 rule holds: assume every process in the box is hostile. The SSH door must give the box
-nothing it cannot reach today, and let nobody but the person in.
+nothing it cannot reach today, and let nobody but the person in. No new root process parses
+anything that comes from the box or the connection.
 
 ## 1. Where the SSH server runs
 
-**Decision: a private, unprivileged OpenSSH `sshd` per box, started per connection by systemd
-inside the box's walls. The listening socket is on the host's `127.0.0.1` and `::1` only.**
+**A private, unprivileged OpenSSH `sshd -i` per connection, as the box user, inside the box's walls,
+started by systemd. The listening socket is on the host's `127.0.0.1` and `::1` only.**
 
-- `kapbox-<box>-ssh.socket`: `ListenStream=127.0.0.1:<port>` and `[::1]:<port>`, `Accept=yes`,
-  `MaxConnections=16`, no `NetworkNamespacePath=`: it listens in the host's namespace, which the box
-  (own namespace, only `lo`) cannot reach. Port picked once from 22100-22999, kept in
-  `/etc/kaptyorka/boxes/<box>/ssh.port`; systemd always holds it, so nobody else can take it.
-- `kapbox-<box>-ssh@.service`, written from the same `kc.box_props()` list as chats and the
-  helper, plus `StandardInput=socket`, `StandardOutput=socket`, `StandardError=journal` (sshd `-e`),
-  `Requires=`/`After=kapbox-base@<box>.service kaptyorka-egress@<box>.socket`. Every session and all
-  it starts (app servers, agents, git, shells, SFTP) gets the same user, mount view, network
-  namespace, slice limits, system-call filter and `RuntimeMaxSec` as a chat. The accepted
-  connection is a descriptor, so it crosses namespaces; `-L` targets resolve in the box's.
-- `ExecStartPre=+.../kaptyorka/ssh-pre <box>` (root, outside the walls, reads nothing from the
-  connection) does `enter`'s outside part: unfinished install, `repair`, `kr.outside_check`,
-  `ensure_box_running`, `start_helper`; it writes wallcheck's host addresses and canaries to
-  `/run/kapbox/<box>/pub/wallcheck.args` (root's; box reads only). On a problem the connection
-  closes and `kaptyorka list` shows why (`/run/kaptyorka/ssh/<box>.last`). Then `wallcheck
-  --args-file` runs inside the walls as today, and execs sshd; no wall, no sshd.
-- Added for sshd: `TemporaryFileSystem=/run/sshd:ro` (Debian's sshd wants that folder; UNVERIFIED
-  for non-root `-i`, test S-3). Host key `/etc/kaptyorka/boxes/<box>/ssh_host_ed25519_key`,
-  `kap-alice` `0600` in a root folder, read-only in the box. The box can read it; harmless, as the
-  box is the server anyway and systemd holds the port.
+- `kapbox-<box>-ssh.socket`: `ListenStream=127.0.0.1:<port>` and `[::1]:<port>` (the second only
+  when the computer has `::1`), `Accept=yes`, `MaxConnections=16`, no `NetworkNamespacePath=`: it
+  listens in the host's namespace, which the box (own namespace, only `lo`) cannot reach. Port picked
+  once from 22100-22999, kept in `/etc/kaptyorka/boxes/<box>/ssh.port`; systemd holds it.
+- `kapbox-<box>-ssh@.service`: the same `kc.box_props()` list as chats and the helper (each `%`
+  written `%%`, a unit file's specifier sign), plus `StandardInput=socket`, `StandardOutput=socket`,
+  `StandardError=journal`, `Requires=`/`After=` the box's base, forwarder and relay door units,
+  `CollectMode=inactive-or-failed`. `ExecStart=/usr/sbin/sshd -i -e -f
+  /etc/kaptyorka/boxes/<box>/sshd_config`. Every session and all it starts gets the user, mount view,
+  network namespace, slice, system-call filter and `RuntimeMaxSec` of a chat. `-L` targets resolve
+  in the box's namespace. sshd as non-root needs no `/run/sshd` (measured in the container test).
+  The units are written again at every install and repair, so they carry each release's walls.
+- **`ExecStartPre=+ssh-pre <box>`** (root, outside the walls). Its standard input and output are the
+  connection: it makes them `/dev/null` and stderr first, and reads nothing from them. It is cheap
+  on purpose, since any local user can connect to 127.0.0.1:
+  1. **rate limit**: at most 60 connections a minute per box (state in `/run/kaptyorka/ssh/<box>.state`,
+     under a lock); more are refused;
+  2. **quick look**: the box's namespace and forwarder door exist and the helper unit is active
+     (one `systemctl is-active`); if not, `ensure_box_running` and `start_helper`;
+  3. **full self-check** (`outside_check` plus one wallcheck in a unit with the box's walls) **at most
+     every 10 minutes per box**, never per connection; a failed one refuses connections until it passes.
+  A refusal closes the connection before sshd starts; the reason goes to
+  `/run/kaptyorka/ssh/<box>.last`, which `kaptyorka list` shows. No per-folder repair runs here
+  (enter's `repair` covers the person's view of one folder; kaptyorka-guard keeps doing it).
+- Host key `/etc/kaptyorka/boxes/<box>/ssh_host_ed25519_key`, `root:kap-<box>` `0640` (the
+  self-check wants every file there root-owned; sshd only objects to an open key its own user owns),
+  read-only in the box. The box can read it; harmless, as the box is the server and systemd holds
+  the port.
 
-Why this one:
-- All of sshd, pre-login parsing included, runs as the box inside the walls: an sshd bug gives the
-  attacker the box, which this threat model already grants. Nothing new runs as root on the wire.
-- Forwarding and SFTP run inside sshd's own process, here in the box's namespace and view: `-L`
-  can only reach the box's `lo` and SFTP only the box's files, even with a wrong config line.
-- The box cannot change the running sshd: `ptrace` is in the denied `@debug` group (and Yama
-  `ptrace_scope=1` allows only descendants), its binary and config are read-only.
+Why this one: sshd's pre-login parsing, forwarding and SFTP all run as the box inside the walls, so
+an sshd bug gives the attacker the box, which the threat model already grants; `-L` can only reach
+the box's `lo`, SFTP only the box's files. The box cannot change the running sshd (`@debug` denied,
+Yama `ptrace_scope=1`), its binary or its config (read-only).
 
-Rejected:
-- **Root sshd (the system one, or a second one) + `ForceCommand` into `enter`.** Shells and exec
-  could be wrapped, but `internal-sftp`, `-L` and stream-local forwarding run in the root-spawned
-  `sshd-session` as `kap-alice` in the **host** namespace and view: one wrong `PermitOpen` and the
-  box reaches alice's `localhost` servers and socket files (v2 A4). It also puts pre-login parsing
-  as root on the laptop and edits the person's own sshd. Two jobs, two failure modes.
-- **One shared sshd for all boxes:** must run as root to switch users. Same objection.
-- **Dropbear:** fewer controls (no `Match`, no `PermitListen`), no built-in SFTP; OpenSSH is
-  already on Ubuntu and macOS.
-- **A Unix socket + `ProxyCommand` instead of a TCP port** (would allow a uid check): not proven
-  that every app's SSH client honours `ProxyCommand`. Later hardening, like an nftables `skuid` rule.
+Rejected: a root sshd with `ForceCommand` into `enter` (SFTP and forwarding would run in the host's
+namespace and view; pre-login parsing as root); one shared sshd (must be root); Dropbear (no
+`PermitListen`, no SFTP); a Unix socket with `ProxyCommand` (not every app honours it; later
+hardening, like an nftables `skuid` rule).
 
 ## 2. Who may log in
 
-- Only the key pair made for this: `~/.ssh/kaptyorka_box_ed25519` (`0600`, no passphrase, so
-  apps reconnect without a prompt; Claude desktop docs: "reconnects on its own only where it can log
-  in without a prompt"). It is made **by the person's own process**: `kaptyorka ssh` runs
-  `ssh-keygen` as alice before any sudo. Root never writes in the person's home.
-- The public half goes to root on standard input (`sudo -n hubchat-root ssh-key`), which accepts
-  exactly one `ssh-ed25519` line, refuses a key equal to one of the box's own (git) keys, and
+- Only the key made for this: `~/.ssh/kaptyorka_box` (ed25519, no passphrase, so apps reconnect
+  without a prompt), made **by the person's own process** (`kaptyorka ssh` runs `ssh-keygen` as
+  alice). Root never writes in the person's home.
+- Its public line goes to root on standard input (`sudo -n hubchat-root ssh-key`), which accepts
+  exactly one `ssh-ed25519` line (checked down to its 51 bytes), refuses the box's own git key, and
   writes `/etc/kaptyorka/boxes/<box>/authorized_keys` (root, `0644`):
-  `restrict,pty,port-forwarding,permitopen="127.0.0.1:*",permitopen="localhost:*",permitopen="[::1]:*",from="127.0.0.1,::1" ssh-ed25519 AAAA... kaptyorka box alice`
-  (`pty` only if test S-9 says an app needs it, see 7). The key file is outside the box home, so a
-  box process cannot add its own key.
-- No passwords, no PAM. Only from loopback (socket and `from=`). bob reaches the port but has no
-  key; a key stolen from alice's home means her account is already lost (v2 2.3).
+  `restrict,port-forwarding,permitopen="127.0.0.1:*",permitopen="[::1]:*",from="127.0.0.1,::1" ssh-ed25519 AAAA... kaptyorka box alice`
+  (`restrict`: no pty, agent, X11 or user rc). The file is outside the box home, so a box process
+  cannot add its own key.
+- No passwords, no PAM. Only from loopback (socket and `from=`). bob reaches the port but has no key.
 
-**The `Host box` entry.** Apps list hosts from `~/.ssh/config`, and the first value wins there, so
-the entry goes before any `Host *` (else her `ForwardAgent yes` or `User` beats ours). A file in
-`/etc/ssh/ssh_config.d` is read after hers, and an app's parser may skip `Include`, so: `kaptyorka ssh`, **running as alice** (no root write in
-her home), puts this marked block at the top (`0600` if new, backup `config.kaptyorka-bak`, only
-its own block replaced on rerun):
+**The `Host box` entry.** Apps list hosts from `~/.ssh/config`, and the first value wins, so
+`kaptyorka ssh`, **running as alice**, puts this marked block at the very top (`0600` if new, the
+old mode kept otherwise, backup `config.kaptyorka-bak` once, only its own block replaced on rerun;
+a `~/.ssh/config` or `~/.ssh` that is a symlink is never written: the block is printed instead):
 
 ```
-# kaptyorka box begin (made by `kaptyorka ssh`; `kaptyorka ssh off` removes it)
+# kaptyorka box begin (written by `kaptyorka ssh`; `kaptyorka ssh --remove` takes it out)
 Host box
   HostName 127.0.0.1
   Port 22417
   User kap-alice
-  IdentityFile ~/.ssh/kaptyorka_box_ed25519
+  IdentityFile ~/.ssh/kaptyorka_box
   IdentitiesOnly yes
   IdentityAgent none
   HostKeyAlias kaptyorka-box-alice
@@ -89,181 +89,207 @@ Host box
   StrictHostKeyChecking yes
   ForwardAgent no
   ForwardX11 no
+  ForwardX11Trusted no
+  PermitRemoteOpen none
   PermitLocalCommand no
-Match all
+Host *
 # kaptyorka box end
 ```
 
-`IdentitiesOnly` + `IdentityAgent none`: alice's other keys are never offered (a server learns
-every public key offered). `Match all` puts her old top lines back in global scope. Root writes the
-known-hosts file, so no first-use question. A `--separate` box gets `Host box-<name>`.
+`IdentitiesOnly` + `IdentityAgent none`: alice's other keys are never offered. `Host *` at the end
+puts lines that were at the top of her file back in global scope (a plain `Host *` is read by every
+app's parser, `Match all` is not). ssh_config has no "RemoteForward none": `PermitRemoteOpen none`
+is the client-side half, the server refuses `-R` (3). No `ClearAllForwardings`: Orca uses `-L`. Root
+writes the known-hosts file, so there is no first-use question. Only the person's main box gets a
+host; separate boxes do not (yet).
 
 ## 3. SSH features: the sshd_config
 
-`/etc/kaptyorka/boxes/<box>/sshd_config` (root, `0644`, read-only in the box):
+`/etc/kaptyorka/boxes/<box>/sshd_config` (root, `0644`, read-only in the box), as built
+(`kap_sshhost.sshd_config`): `AllowUsers kap-alice`, `AuthenticationMethods publickey`, no password,
+keyboard-interactive, host-based or GSSAPI login, `UsePAM no`, `StrictModes yes`, `MaxAuthTries 3`,
+`LoginGraceTime 20`, `MaxSessions 10`, keep-alive 30 s x 4, and:
 
 ```
-# -i: the connection comes from systemd. Safe defaults not repeated: Hostbased, Gateway, Banner.
-HostKey /etc/kaptyorka/boxes/alice/ssh_host_ed25519_key
-AllowUsers kap-alice
-AuthorizedKeysFile /etc/kaptyorka/boxes/alice/authorized_keys
-AuthenticationMethods publickey
-PasswordAuthentication no
-KbdInteractiveAuthentication no
-UsePAM no
-PermitRootLogin no
-StrictModes yes
-MaxAuthTries 3
-LoginGraceTime 20
-MaxSessions 10
-ClientAliveInterval 30
-ClientAliveCountMax 4
-AllowTcpForwarding local                 # Cursor/VS Code: -L to their server in the box
-PermitOpen 127.0.0.1:* localhost:* [::1]:*
-AllowStreamLocalForwarding local         # Claude desktop reaches its helper's rpc.sock this way
+AllowTcpForwarding local
+PermitOpen 127.0.0.1:* [::1]:*
+AllowStreamLocalForwarding no
 PermitListen none
+GatewayPorts no
 AllowAgentForwarding no
 X11Forwarding no
 PermitTunnel no
 PermitUserRC no
 PermitUserEnvironment no
 AcceptEnv LANG LC_ALL
-SetEnv PATH=/usr/local/libexec/kaptyorka/box-bin:/opt/kap-tools/bin:/usr/bin:/bin LANG=C.UTF-8 HTTPS_PROXY=http://127.0.0.1:3128 HTTP_PROXY=http://127.0.0.1:3128 ALL_PROXY=http://127.0.0.1:3128 CODEX_HOME=/var/lib/kap-team/kap-alice/home/state/codex
-PermitTTY no                             # yes only if test S-9 shows an app needs it (see 7)
-PrintMotd no
+PermitTTY no
 Subsystem sftp internal-sftp
-LogLevel VERBOSE
+ForceCommand /usr/local/libexec/kaptyorka/ssh-gate
 ```
 
-Stream-local forwarding has no path allow list in sshd; acceptable, since sshd sees only the
-box's view, whose socket files (relay, egress, mailboxes, the enter door of 4) every box process
-already reaches, and the one connecting is the person. `-R`, agent, X11 and tun are refused by the
-server (`-D` is local: `PermitOpen` and the box's `lo` bound it), so an app that asks (VS Code's
-`remote.SSH.enableAgentForwarding`, an `-A`) gets a refusal, not a tunnel into alice's account.
+Local forwarding only to the box's own loopback (`localhost` is not listed: an app that names it is
+refused; Orca and the Codex app are to be checked with 127.0.0.1). No stream-local forwarding: it
+was only for Claude desktop, which is refused (5). `-R`, `-D` to outside, agent, X11 and tun are
+refused by the server, so an app that asks gets a refusal, not a tunnel into alice's account.
+`ForceCommand`: every session, SFTP too, runs through the gate (5).
 
 ## 4. Hub: identity, hooks, delivery, projects
 
-Sessions over SSH do not pass through `enter` or `box-exec`, so nothing may depend on flags those
-add. Each tool's hub wiring moves to files the tool reads on its own, bound read-only in the box:
+Sessions over SSH do not pass through `enter`. The gate puts root-owned tool shims first on the
+session's `PATH` (`/usr/local/libexec/kaptyorka/box-bin`, read-only in the box):
 
-- **Claude Code started by Claude desktop** (own binary in `~/.claude/remote/`, own flags,
-  Desktop's sign-in): `/etc/claude-code/managed-settings.json` in the box view (today's hooks, deny
-  list, `disableBypassPermissionsMode`, and the proxy in `env`: Desktop docs say proxy variables
-  must be in settings `env`) and `managed-mcp.json` (kaptyorka's MCP only). Desktop docs: put a
-  guardrail "on the remote machine" in managed settings; don't count on Desktop sending hooks.
-  Re-read the managed-settings path in the docs before building (test C-1).
-- **`claude`, `codex`, `cursor-agent`, `opencode`, `kimi` typed in an SSH shell or started by Orca**
-  find root-owned shims first on `PATH` (`/usr/local/libexec/kaptyorka/box-bin/`). Each shim hands
-  argv, an `O_PATH` descriptor of the current folder and its three stdio descriptors (SCM_RIGHTS)
-  to a new root door, `/run/kaptyorka/enter/<box>.sock` (socket-activated, root, `SO_PEERCRED`
-  must be the box user). The door runs `enter`'s own steps (flag allow list, team-folder check on
-  the real path of that descriptor, self-check, `systemd-run` with the token as `OpenFile=`) with
-  those descriptors as the chat's stdio. So the Claude box token stays unreadable to other box
-  processes (`token_readable_problem` still holds), and these chats are the same as today's.
-- **Codex app**: starts `codex app-server` over SSH stdio. That subcommand is refused by `enter`,
-  so the shim lets exactly `codex app-server` (no other args) through to `box-exec`-style setup in
-  the session (no token needed: Codex's sign-in is in `state/codex`, already box-readable, v2
-  decision). Codex's managed `requirements.toml` and hooks already apply. Delivery is pull (hooks at
-  turn start): the helper cannot reach an app-server it did not start.
-- **Cursor / VS Code Remote-SSH**: the editor's agent talks to Cursor from the laptop; its tools
-  run in the box through `~/.cursor-server`. Locked `~/.cursor/hooks.json` and `mcp.json` apply
-  if Cursor runs hooks on the remote (UNVERIFIED, test K-1); otherwise such chats are not on the
-  hub, and `kaptyorka ssh` says so.
+- **`claude`** (typed in a shell, or started by Orca in its terminal): **no root door.** The shim is
+  `helper.py claude ARGS`: it hands the box helper's door (`/run/kapbox/claude.sock`, a socket file
+  in the box's own runtime folder, `0600`, the box user's) its arguments, an `O_PATH` descriptor of
+  its folder and its three stdio descriptors (SCM_RIGHTS). The helper, which already holds the
+  box's Claude token (systemd's `OpenFile=`, `take_token`), checks them as enter does: the folder
+  must be a team folder (`team_place`), the flags must pass `kc.filter_args("claude", ...)`, and the
+  claude program must be execute-only (`token_readable_problem`). Then it starts `box-exec claude
+  ARGS` in a session of its own with the client's stdio, in the client's folder (by its path, which
+  must name the same directory as the descriptor: the helper's unit has its own mount namespace, so
+  a `fchdir` to the client's descriptor leaves claude in a folder it cannot name; measured), and the token on
+  descriptor 3 as one end of a socket pair (`LISTEN_FDS`, the way systemd hands box-exec its
+  `OpenFile=`; a socket cannot be reopened through `/proc/<pid>/fd`). box-exec does the rest as for
+  an enter chat: the box's settings and MCP, `KAP_CHAT_PID`, the token on a descriptor, never in an
+  environment. The shim passes on SIGINT, SIGTERM, SIGHUP, SIGQUIT and SIGWINCH and exits with
+  claude's code; when the client goes away (the connection ended) its claude is ended. A box
+  process may also use the door: it gets nothing it could not get already (the allow list holds,
+  the token stays in claude). A box process could squat the socket file while the helper is down;
+  it then gets only the box's own session, as it could anyway.
+  The helper does not end while an SSH connection (a box-user `sshd`) or a door claude lives, and
+  `ssh-pre` starts it at each connection when it is down.
+- **`codex`, `opencode`, `cursor-agent`, `kimi`**: shims that run `box-exec <tool>` directly. No
+  door: they hold no token. The flag allow list is not applied in the box (a box process can run
+  `/opt/kap-tools/bin/<tool>` itself; the rules are in each tool's managed, read-only files).
+- **Codex app**: starts `codex app-server` over SSH; the shim runs it through box-exec, so it gets
+  `CODEX_HOME=<box home>/state/codex`: **the box's own Codex sign-in**. The laptop's Codex login is
+  never forwarded: the gate drops every variable but a short list, `AcceptEnv` takes only `LANG` and
+  `LC_ALL`. Codex's managed `requirements.toml` and hooks apply. Delivery is pull (hooks at turn
+  start): the helper cannot reach an app-server it did not start.
 - **Identity, projects**: unchanged. The helper learns chats from hooks (session id, folder,
-  mailbox socket) and `chat_pid`'s ancestor fallback. `team_place(cwd)` maps
-  `/srv/team/alice/proj-a/...` to the project, so the app opens that path (the box home is no
+  mailbox socket) and `chat_pid`'s ancestor fallback; `team_place(cwd)` maps
+  `/srv/team/alice/proj-a/...` to the project, so the app must open that path (the box home is no
   project). Push where today's works (Claude mailbox, OpenCode, door-started Codex); pull elsewhere.
 
-## 5. Team folders only
+## 5. The per-app gate (in the box)
 
-Confirmed from `kc.box_props()`: an empty root plus `/usr`, `/bin`, `/lib*`, `/etc/ssl`, a few
-`/etc` files, its own `passwd`/`group`, `/opt/kap-tools`, `/opt/kaptyorka/box`, kaptyorka's box
-configs, own `/tmp`, `/dev/shm`, `/run/kapbox`, the two doors, `/srv/team/alice` (this box's
-folders) and `_memory`. No `/home`, `/run/user`, D-Bus, host `lo` or cgroup tree. The box home (`/var/lib/kap-team/kap-alice/home`) is read-only except its state
-folders: the tools' own sign-ins (Codex, OpenCode, Cursor, Kimi), the box's git key
-(`state/ssh`), caches. **New writable folders** for the app servers: `.claude` (Desktop's
-`~/.claude/remote`, about 1 GB), `.cursor-server`, `.vscode-server`, `.orca-remote`. They hold
-code the box can change; that code runs only in the box, so it is no new reach (see 7 for what it
-can say to the app).
+`ssh-gate` (`kap_sshgate.py`, root-owned, read-only in the box) is sshd's `ForceCommand`: it runs as
+the box user inside the walls before anything the client asked for. It looks at
+`SSH_ORIGINAL_COMMAND`:
 
-## 6. Downloads
+| App | What it sends | Gate |
+| --- | --- | --- |
+| Plain shell, a command | anything else | allowed (`bash -c`; no pty) |
+| SFTP | `internal-sftp` | allowed (`/usr/lib/openssh/sftp-server`) |
+| Orca | its server under `~/.orca-remote` | allowed; `~/.orca-remote` is a writable folder in the box home |
+| Codex app | `codex app-server` | allowed; the box's own codex and sign-in (4) |
+| Claude desktop | `~/.claude/remote/...` | refused: "Claude desktop over SSH is not allowed in the box yet (it would pass your Claude sign-in into the box)" |
+| VS Code, Cursor | `~/.vscode-server`, `~/.cursor-server` (and `-insiders`, VSCodium, `.vscode-remote`) | refused: "VS Code and Cursor can run code on your laptop from a hacked remote; not allowed for the box" |
 
-**Decision: no new allow-list hosts. Rely on each app's upload-from-laptop path.** Claude
-desktop: "If the machine can't download Claude Code, Desktop downloads it on your computer and
-uploads it" (docs). Cursor/VS Code: local server download (`remote.SSH.localServerDownload`) and
-local extension download. Codex: `codex` is already installed in the box (`/opt/kap-tools`).
-Orca: UNVERIFIED (test O-1); if it has no upload path, Orca waits for a measured host list.
-The other choice costs: each download host (Cursor/Microsoft/Orca CDN and blob hosts, to be
-measured) is a road out for team data, often a general file host. Traffic that ignores
-`HTTPS_PROXY` just fails: the box has no route.
+The gate also sets the session's environment from scratch: `PATH` (box-bin first), `LANG`, the
+proxy (`NO_PROXY` for the box's own loopback), `TERM` if well-formed, and `HOME`, `USER`, `LOGNAME`,
+`SHELL`, `SSH_CONNECTION`, `SSH_CLIENT`; nothing else from the client.
 
-## 7. Terminal filter and flag allow list do not apply
+Stated limits: the gate sees only the command. An app that sends its install script on standard
+input to a plain `bash` (VS Code Remote-SSH does) is not recognised there; it then finds no
+writable `~/.vscode-server`, `~/.cursor-server` or `~/.claude` (the box home is read-only but for
+its state folders and `~/.orca-remote`), so its default install fails, but one set to install
+elsewhere (`/tmp`) is not stopped. The gate protects the laptop from a hostile box only as far as
+the app's own server never starts.
 
-- **Flags.** Apps pick their tools' flags. Risk: a flag switches off a hub rule (bypass mode,
-  extra MCP, remote control); not personal data, the walls are the OS's. Mitigation: the rules move
-  into each tool's managed read-only files (4); shimmed CLIs keep the allow list.
-- **tty-filter.** Box output reaches the app's terminal widget (or a terminal running `ssh box`)
-  unfiltered: OSC 52 clipboard writes, report-back answers, file-transfer codes. A filter cannot
-  sit in the encrypted stream, and one inside the box is the box's. Mitigation: `PermitTTY no`, so
-  `ssh box` gives no shell (terminals keep the filtered launcher); `pty` is turned on only for an
-  app that needs it and whose widget ignores the T-1..T-4 codes (test S-9). Stated limit: a GUI app trusts its remote server more than a terminal
-  trusts output (open-URL requests, auto port forwards to the person's `localhost`), so a hostile
-  box can still show the person false text or links; it cannot read or write anything of hers.
+## 6. Team folders only
 
-## 8. Commands
+The box view is unchanged (`kc.box_props()`): no `/home`, `/run/user`, D-Bus, host `lo` or cgroup
+tree. The box home stays read-only except its state folders, plus one new writable folder for an app
+server: `.orca-remote` (`kc.APP_DIRS`, made by `kaptyorka ssh` and the installer; optional in the walls,
+`ReadWritePaths=-...`, so a box without it still starts). Code there runs only in the box, so it is no
+new reach.
 
-- `kaptyorka ssh`: key (if missing), registers it, writes the block, starts the socket, prints
-  `Connect your app to host "box", then open: proj-a -> /srv/team/alice/proj-a`. Safe to rerun.
-  `kaptyorka ssh off`: removes block, registration and socket, ends sessions (key file kept).
-- `kaptyorka list`: one line `SSH: box (127.0.0.1:22417), 2 connections` or `SSH: off (kaptyorka
-  ssh)`; `-v` adds the key fingerprint, each connection's start time, and the last refusal.
-- Updates count SSH connections as chats (they wait); `list` says which windows to close.
+## 7. Downloads
 
-## 9. Test plan
+No new allow-list hosts. Codex: `codex` is already in the box. Orca: UNVERIFIED whether it uploads
+its server from the laptop (test O-1 on a real laptop); if it downloads, that fails (the box reaches
+only its allow list) until a measured host list is agreed.
 
-Container: `tests/secure/slice-ssh.sh` (systemd container, like slice2/3), rows in
-`slice-ssh-results.tsv`, run by `test_secure_container_slow.py -k ssh`. Real `ssh`/`sftp` client:
-S-1 `ssh box true` and `ssh box id` (kap-alice); S-2 `sftp` put/get in `/srv/team/alice/proj-a`;
-S-3 sshd starts non-root with `/run/sshd` tmpfs; S-4 `-L 9000:127.0.0.1:<box port>` reaches a
-server in the box; S-5 `-L` to `10.0.0.1:22`, to an outside host, and to a host `lo` server:
-refused; S-6 `-R` and `-D` to outside: refused; S-7 `-A`: no `SSH_AUTH_SOCK` in the box; S-8
-password, bob's key, alice's own other key, a box-planted key: refused; S-9 `ssh -t box`: no pty
-(and the T-1..T-4 strings for the later pty case); S-10 reads of `/home/alice` canaries,
-`/run/user`, D-Bus via exec and SFTP: denied; S-11 `curl` through the proxy to a non-listed host
-and direct without proxy: denied, a listed host works; S-12 `PATH`/`SetEnv` reach the session,
-`AcceptEnv` drops other variables; S-13 a missing wall (no netns): ssh-pre refuses, `list` shows
-why; S-14 wallcheck inside each session, `systemd-cgls` shows it under the box slice; S-15 the box
-cannot bind or reach the host port; S-16 shim + enter door: flag allow list, token not readable
-from another box process, cwd outside team folders refused; S-17 update waits for a connection.
-C-1 a sandboxed `claude` in a session loads the managed settings, hooks and MCP (slow, real
-claude, beside nothing else).
+## 8. Terminal filter and flag allow list over SSH
 
-Manual, on a real laptop (each app once, results kept with the slice file): connect to `box`, open
-`/srv/team/alice/proj-a`, run an agent, see it on the hub page under proj-a, send it a message
-(push or next turn as in 4), run a terminal command, edit a file, close and reconnect. Per app:
-Claude desktop (install via upload fallback; what token reaches the box, its scope and lifetime;
-sign-in expiry), Cursor (local server download; `-L`; hooks on remote, K-1; agent forwarding
-refused, no prompt), Orca (O-1: forwarding needs, upload path, its terminals with S-9), Codex app
-(app-server over SSH, sign-in from `state/codex`). Plus: `~/.ssh/config` with a `Host *` that sets
-`User`/`ForwardAgent yes` still lands as kap-alice with no agent.
+- **Flags.** `claude` keeps enter's allow list (the helper's door applies it, because the token is at
+  stake). The other tools, and anything an app starts itself, pick their own flags; their rules are
+  in each tool's managed read-only files.
+- **tty-filter does not apply.** `PermitTTY no` and `restrict` stop `ssh -t box` and a pty from sshd.
+  But apps start their own pty inside the box (Orca's terminals: its server makes the pty and runs a
+  shell): the box's output reaches the app's terminal widget unfiltered (OSC 52 clipboard writes,
+  report-back answers, open-URL requests). A filter cannot sit in the encrypted stream, and one inside
+  the box is the box's. So the person's own app settings are the wall: `kaptyorka ssh` tells them to
+  turn off, for host `box` in Orca, **terminal OSC 52 clipboard** (`terminalAllowOsc52Clipboard`) and
+  **"Allow this host to control Orca browser tabs"** (`allowRemoteCliControl`). Stated limit: a GUI
+  app trusts its remote server more than a terminal trusts output, so a hostile box can show the
+  person false text or links; it cannot read or write anything of hers.
 
-## 10. macOS (later): what differs
+## 9. Commands
 
-A LaunchDaemon (`inetdCompatibility`, `Sockets` on `127.0.0.1`/`::1`, `UserName kap-alice`) runs
-Apple's `sshd -i` under the box's sandbox profile (v2 10); Remote Login is left as set. The profile
-must allow exec in the app-server folders. No own `lo`: `-L` to `127.0.0.1` is the host's, so
-the profile's port rules are the wall and `PermitOpen` names only box ports. Weaker, as v2 10.3.
+- `kaptyorka ssh` (runs as the person; `files/kaptyorka` -> `kap_sshconf.py`): makes the key if
+  missing, `sudo -n hubchat-root ssh-key` with the public line on stdin (root: openssh-server if
+  missing, see 10; host key, known-hosts file, authorized_keys, sshd_config, units, socket on; it
+  answers one machine line `KAPTYORKA-SSH port=... user=... alias=... known=...`), writes the block,
+  prints at most five lines: add host `box` in Orca and the Codex app and open
+  `/srv/team/<you>/<folder>`; the two Orca settings to turn off; what is not allowed; how to undo.
+  Safe to rerun (same port, one block).
+- `kaptyorka ssh --remove`: `hubchat-root ssh-off` (socket off, connections ended, units and the
+  box's SSH files gone), then the block out of `~/.ssh/config`. The key file and the package stay.
+  `kaptyorka leave` takes the units and files away too.
+- `kaptyorka list`: one line `SSH host box: on (127.0.0.1:22417)` or `SSH host box: off (kaptyorka ssh
+  turns it on)`, with the last refusal when there was one.
+- On macOS `kaptyorka ssh` prints "kaptyorka ssh: not on macOS yet".
+- Not built: updates do not wait for SSH connections (an app keeps one open all day, which would
+  hold every update back); a session ends at the box's `RuntimeMaxSec` like a chat.
 
-## 11. Open questions for Narek
+## 10. openssh-server
 
-1. Claude desktop sends **your own Claude sign-in** into the box (docs: Claude Code there "gets its
-   sign-in to your Claude account from Desktop"; its scope is not documented). A hostile box could
-   use it while the session lives, for whatever that sign-in allows. Today the box only ever holds an
-   inference-only setup token. Recommended: ship `box` for Orca, Cursor and Codex first, and turn
-   Claude desktop on only after the manual test measures that token's scope and lifetime. Yes?
-2. A laptop without `openssh-server` needs it for the binary, and on Ubuntu 24.04 installing it
-   also switches on a system SSH server on port 22 for the whole network (package default). Recommended: `kaptyorka ssh`
-   installs it with that service kept off (masked only if kaptyorka installed it); a person who
-   already runs their own SSH server keeps it as is. Yes?
-3. App downloads come from the laptop and are uploaded, so the first connect is slower and Orca
-   may not work until measured. Recommended: no extra download hosts in the allow list. Yes?
+The box needs `/usr/sbin/sshd` and `/usr/lib/openssh/sftp-server`. When they are missing,
+`hubchat-root ssh-key` installs `openssh-server` with apt, with **every service start refused**
+(`/usr/sbin/policy-rc.d` exiting 101 for the install; if a policy-rc.d is already there it refuses
+and asks the person to install it), then stops and **masks `ssh.socket` and `ssh.service`** and
+writes `/etc/kaptyorka/ssh-server-by-kaptyorka`. Masking happens only when that mark is there:
+a person's own SSH server is never touched. Afterwards it compares the listeners on port 22 with
+those before; anything new is stopped and the command fails. Measured in the container test:
+nothing listens on `:22` after the install, after every connection, and after `--remove`.
+
+## 11. Tests
+
+Fast (`tests/test_secure_ssh.py`): the sshd_config, socket and service texts, the key-line parser
+and the authorized_keys line, the rate limit and check interval, the gate's verdicts and
+environment, the person's config writer (new file, idempotent, keeps the rest and a backup, rerun
+replaces only its block, symlinked `~/.ssh/config` or `~/.ssh` refused, remove), and the helper's
+claude door end to end with a stand-in for box-exec (token on fd 3, arguments, folder, exit code,
+a refused flag never starts it).
+
+Container (`tests/secure/slice-ssh.sh`, rows in `slice-ssh-results.tsv`, run by
+`pytest -m slow tests/test_secure_container_slow.py -k ssh`): the real installer, `kaptyorka ssh` as
+alice with a real ssh/sftp client: exec and SFTP; connect time warm and cold; `-L` to the box's
+loopback works; `-L` to a far host, a LAN host and alice's own loopback server, and `-D` out: no
+answer; `-R` refused; `-A` gives no agent; other keys refused; no pty; reads outside the team
+folders denied; egress to a non-listed host denied (proxy and direct); the session environment;
+the gate's refusals and Orca's and Codex's paths; claude through the door with its token, settings,
+allow list, team-folder check, the token unreadable by other box processes, the door's mode, claude
+ended with its connection; the rate limit and `list`'s reason; a symlinked config refused;
+`--remove`; port 22 empty throughout.
+
+Manual, on a real laptop (each app once): Orca (O-1: does it upload its server; which `-L` host it
+uses; its terminal with claude; the two settings), the Codex app (app-server over SSH with the box's
+own sign-in; no laptop login reaches the box), and that Claude desktop, VS Code and Cursor get their
+line. Plus: `~/.ssh/config` with a `Host *` that sets `User`/`ForwardAgent yes` still lands as
+kap-alice with no agent.
+
+## 12. macOS (later)
+
+A LaunchDaemon (`inetdCompatibility`, `Sockets` on `127.0.0.1`/`::1`, `UserName kap-alice`) running
+Apple's `sshd -i` under the box's sandbox profile (v2 10); Remote Login left as set. No own `lo`:
+`-L` to `127.0.0.1` is the host's, so the profile's port rules are the wall. Weaker, as v2 10.3.
+
+## 13. Decisions
+
+1. Claude desktop: refused for now (it would pass the person's Claude sign-in into the box). Open
+   again only after a manual test measures that sign-in's scope and lifetime.
+2. openssh-server: installed with its service kept off and masked, only when kaptyorka installed it (10).
+3. No extra download hosts in the allow list.
