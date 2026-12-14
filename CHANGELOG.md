@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.2
+
+- **Orca's chat view gets its messages.** Orca's chat view runs Claude Code with `--input-format stream-json` and shows only what it sends itself, so a message pushed into such a session was accepted and lost. kaptyorka now leaves those messages on the hub, and the session reads them on its next turn; the sender sees "this tool only pulls messages". Sessions opened in Orca as a terminal are pushed as before.
+
 ## 0.11.1
 
 - **Personal laptop: all AI tools in the box by default.** The installer's tool question now defaults to all five (Claude Code, Codex, OpenCode, Cursor, Kimi); type a shorter list for fewer.

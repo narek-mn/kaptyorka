@@ -3,6 +3,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -10,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from helpers import write_session_file
-from kaptyorka import identity
+from kaptyorka import identity, paths
 from kaptyorka.adapters.base import DeliveryError, Session
 from kaptyorka.adapters.claude import CLAUDE_CODE_TESTED, ClaudeAdapter
 
@@ -463,3 +464,33 @@ def test_session_reports_its_idle_time_from_the_transcript(home, tmp_path, monke
     assert reads == [] and s.title == "Fix the login page"  # unchanged file: no new read
     os.utime(path, None)  # it worked just now
     assert ad.sessions()[0].idle_s < 60
+
+
+@pytest.mark.parametrize("flag", [["--input-format", "stream-json"], ["--input-format=stream-json"]])
+def test_push_to_an_apps_chat_view_waits_for_its_next_turn(home, sock_dir, flag):
+    """Orca's chat view runs claude with --input-format stream-json: a socket push is lost there."""
+    srv = UnixServer(sock_dir / "s.sock")
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", *flag])
+    try:
+        write_session_file(home, pid=child.pid, sock=sock_dir / "s.sock")
+        key = f"claude:sid-{child.pid}"
+        with pytest.raises(DeliveryError) as e:
+            ClaudeAdapter(home).deliver(key, "hi")
+        assert "chat view (pull only)" in str(e.value)
+        assert paths.push_reason(str(e.value)) == "this tool only pulls messages"
+        assert srv.lines() == []
+    finally:
+        child.kill()
+        child.wait()
+
+
+def test_push_to_a_terminal_session_with_other_flags_still_goes_in(home, sock_dir):
+    srv = UnixServer(sock_dir / "s.sock")
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "--output-format", "stream-json"])
+    try:
+        write_session_file(home, pid=child.pid, sock=sock_dir / "s.sock")
+        ClaudeAdapter(home).deliver(f"claude:sid-{child.pid}", "hi")
+        assert json.loads(srv.lines()[-1])["message"]["content"] == "hi"
+    finally:
+        child.kill()
+        child.wait()

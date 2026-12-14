@@ -681,6 +681,22 @@ class ClaudeAdapter:
             return
         raise ValueError(refused or "no running session with that id on this machine")
 
+    def _chat_view(self, pid: int) -> bool:
+        """The session runs with `--input-format stream-json`: an app such as Orca's chat view
+        writes its input and draws its own chat, so a message pushed into its socket is
+        accepted but never shown. Its messages wait on the hub for its next turn instead."""
+        try:
+            args = Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8", "replace").split("\0")
+        except OSError:
+            try:
+                r = self.run(["ps", "-ww", "-p", str(pid), "-o", "command="], capture_output=True,
+                             text=True, timeout=10)
+            except (OSError, subprocess.TimeoutExpired):
+                return False
+            args = (r.stdout or "").split()
+        return "--input-format=stream-json" in args or any(
+            a == "--input-format" and b == "stream-json" for a, b in zip(args, args[1:]))
+
     def _is_claude(self, pid: int) -> bool:
         """`ps` names claude for this process (where /proc cannot tell its start time)."""
         try:
@@ -701,6 +717,9 @@ class ClaudeAdapter:
             pid, sock_path = self._find(key)
             if sock_path is None:
                 raise DeliveryError(f"claude session {key}: no inbox socket (restricted session); "
+                                    "it reads the hub on its next turn")
+            if self._chat_view(pid):
+                raise DeliveryError(f"claude session {key}: an app's chat view (pull only); "
                                     "it reads the hub on its next turn")
             keys = sorted(self.dir.glob(f"{pid}.*.key"), key=lambda p: p.stat().st_mtime)
             token = json.loads(keys[-1].read_text())["peerToken"] if keys else None
