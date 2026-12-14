@@ -31,6 +31,7 @@ def box(tmp_path, monkeypatch):
     rule.write_text("You are a team chat.")
     monkeypatch.setattr(H, "STANDING", str(rule))
     monkeypatch.setattr(H, "VIEW", str(d / "srv"))
+    monkeypatch.setattr(H, "TOOLS_BIN", str(d / "no-tools"))
     (d / "srv" / "alice" / "proj-a").mkdir(parents=True)
     return type("Box", (), {"dir": d, "state": str(d / "chats"), "cwd": str(d / "srv" / "alice" / "proj-a"),
                             "home": str(d / "home")})

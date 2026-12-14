@@ -296,6 +296,7 @@ def test_enter_and_hubchat_refuse_while_the_marker_is_there(monkeypatch, tmp_pat
     mark = tmp_path / "install-in-progress"
     mark.write_text("person=alice\n")
     monkeypatch.setattr(setup.kc, "INSTALLING", str(mark))
+    monkeypatch.setattr(setup.kc, "INSTALLER", str(tmp_path / "no-installer"))
     monkeypatch.setattr(en.kr, "caller_person", lambda: "alice")
     monkeypatch.setattr(hc.kr, "caller_person", lambda: "alice")
     monkeypatch.setattr(hc.kr, "old_login_hint", lambda p: [])
