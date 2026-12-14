@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -471,6 +472,7 @@ def test_push_to_an_apps_chat_view_waits_for_its_next_turn(home, sock_dir, flag)
     """Orca's chat view runs claude with --input-format stream-json: a socket push is lost there."""
     srv = UnixServer(sock_dir / "s.sock")
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", *flag])
+    _started(child)
     try:
         write_session_file(home, pid=child.pid, sock=sock_dir / "s.sock")
         key = f"claude:sid-{child.pid}"
@@ -487,6 +489,7 @@ def test_push_to_an_apps_chat_view_waits_for_its_next_turn(home, sock_dir, flag)
 def test_push_to_a_terminal_session_with_other_flags_still_goes_in(home, sock_dir):
     srv = UnixServer(sock_dir / "s.sock")
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "--output-format", "stream-json"])
+    _started(child)
     try:
         write_session_file(home, pid=child.pid, sock=sock_dir / "s.sock")
         ClaudeAdapter(home).deliver(f"claude:sid-{child.pid}", "hi")
@@ -510,6 +513,7 @@ def test_an_orca_chat_gets_the_message_through_orcas_own_send(home, sock_dir, tm
     chat = "06cc6411-15af-4611-8d63-42ab2b158a9c"
     env = {**os.environ, "ORCA_STRUCTURED_SESSION": "1", "ORCA_CLI_COMMAND": str(cli), "ORCA_AGENT_SESSION_ID": chat}
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "--input-format", "stream-json"], env=env)
+    _started(child)
     try:
         write_session_file(home, pid=child.pid, sock=sock_dir / "s.sock")
         key = f"claude:sid-{child.pid}"
@@ -523,3 +527,15 @@ def test_an_orca_chat_gets_the_message_through_orcas_own_send(home, sock_dir, tm
     finally:
         child.kill()
         child.wait()
+
+
+def _started(child):
+    """Wait until the child's /proc shows its own argv (not the forking test's)."""
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            if b"time.sleep" in Path(f"/proc/{child.pid}/cmdline").read_bytes():
+                return
+        except OSError:
+            pass
+        time.sleep(0.02)
