@@ -22,9 +22,11 @@ def visible(store: Store, principal: Principal, person_id, project: str) -> bool
     """Your own sessions show in full, and every session to the manager (it routes work and
     resumes sessions, so it needs their projects). An unregistered folder is only a name two
     people can share by chance, so another person's session shows its project only when it
-    is a registered project you have a role in."""
+    is a registered project you have a role in, or any registered project while the team is
+    open (store.open_sees)."""
     return person_id == principal.person_id or principal.role == "manager" or \
-        store.project_role(project, principal.person_id) is not None
+        store.project_role(project, principal.person_id) is not None or \
+        store.open_sees(principal.person_id, person_id, project)
 
 
 def session_row(store: Store, a: Agent, principal: Principal, names: dict, now: float,

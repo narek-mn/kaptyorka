@@ -857,8 +857,10 @@ def take_token(env, keep: Optional[dict] = None) -> str:
 # ---------------------------------------------------------------------------- the MCP server
 
 TOOLS = [
-    ("who", "Online team chats you may reach: name, person, machine, project, state. Yours are marked mine.", {}),
-    ("send", "Send text to one chat by name or id (as who shows it). file: a path in a team folder to attach.",
+    ("who", "Online team chats you may reach: name, person, machine, project, state. Yours are marked mine. "
+     + kf.SEND_RULE, {}),
+    ("send", "Send text to one chat by name or id (as who shows it). file: a path in a team folder to attach. "
+     + kf.SEND_RULE,
      {"to": "string", "text": "string", "file": "string?"}),
     ("inbox", "Your unread messages; reading marks them read.", {}),
     ("status", "Say what you are working on; others see it in who().", {"text": "string"}),

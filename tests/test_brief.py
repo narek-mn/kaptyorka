@@ -4,6 +4,7 @@ from dataclasses import replace
 import pytest
 
 from helpers import fenced, old_knock, person
+from kaptyorka.secure.kap_fence import SEND_RULE
 from kaptyorka import brief, rules as rules_mod
 from kaptyorka.memory import MemoryStore
 from kaptyorka.store import Store
@@ -118,8 +119,8 @@ def test_brief_minimal_session(store, ws, ms):
                     principal=carol, facts={"host": "box-3", "os_user": "u"})
     text = build(store, ws, ms, carol, key="c:1")
     assert text == "You are `box-3/codex/proj-z`, carol, on box-3. No one else online." \
-                   " 0 unread messages. Only sessions in team project folders reach the hub."
-    assert len(text) < 400
+                   " 0 unread messages. Only sessions in team project folders reach the hub. " + SEND_RULE
+    assert len(text) < 400 + len(SEND_RULE)
     for head in ("Projects", "State of", "Recent git", "Branches", "Unread messages:"):
         assert head not in text
 

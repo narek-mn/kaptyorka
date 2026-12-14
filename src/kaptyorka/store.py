@@ -50,6 +50,13 @@ OFF_ROUTE = ("to reach another person's session, ask with door_request(a=\"\", b
              " session>, why) (on the page: Ask for access) and the admin decides; anything"
              " else, ask your person")
 OFF_LINE = "the manager is switched off: " + OFF_ROUTE
+# open team (settings row open_team): a hub with no row is open. The tests switch this default
+# off (conftest.py), so the door rules keep their own tests.
+OPEN_TEAM_DEFAULT = True
+UNREACHABLE_OPEN = ("no session named {to} that you can reach; check who() and ask your person"
+                    " which session they mean")
+OPEN_DOORS = ("the team is open: every team session is in who() and you may message it"
+              " directly with send; no door is needed")
 UNREACHABLE_OFF = "no session named {to} that you can reach; " + OFF_LINE
 ADMIN_OPENS = "only the admin opens doors"
 PERSONAL = "personal"  # devices.mode and invites.kind of a personal laptop (hub_box.py)
@@ -1395,9 +1402,19 @@ class Store:
             row = self.db.execute("SELECT value FROM settings WHERE key='manager_doors'").fetchone()
         return row is None or row["value"] != "0"
 
+    def open_team(self) -> bool:
+        """Every team session sees and messages every other one without doors (_open_sees);
+        on unless the admin turned it off."""
+        with self.lock:
+            return self._open_team()
+
+    def _open_team(self) -> bool:
+        row = self.db.execute("SELECT value FROM settings WHERE key='open_team'").fetchone()
+        return OPEN_TEAM_DEFAULT if row is None else row["value"] != "0"
+
     def set_auto_doors(self, on: bool, by: str, key: str = "auto_doors") -> None:
-        """`key`: auto_doors or manager_doors."""
-        if key not in ("auto_doors", "manager_doors"):
+        """`key`: auto_doors, manager_doors or open_team."""
+        if key not in ("auto_doors", "manager_doors", "open_team"):
             raise KaptyorkaError("no such setting")
         if not isinstance(on, bool):
             raise KaptyorkaError(f"{key} must be true or false")
@@ -1834,8 +1851,8 @@ class Store:
             self._rate_check(sender_key, now)
             self._expire_doors(now)
             targets = self._targets(sender_key, to, now, sender["person_id"])
-            if to == "all":
-                targets = [t for t in targets if self._may_message(sender, t)]
+            if to == "all":  # the same set as without the open team: no team-wide broadcast
+                targets = [t for t in targets if self._may_message(sender, t, closed=True)]
             elif not all(self._may_message(sender, self._as_target(t)) for t in targets):
                 raise KaptyorkaError(self._unreachable(to))
             self.hold_if_tricky(sender_key, sender["name"], to, targets, text, file_id, now)
@@ -2002,7 +2019,8 @@ class Store:
                 self._expire_doors(now)
                 me = {"key": key, "person_id": person_id}
                 if to == "all":
-                    targets = [t for t in targets if self._may_message(me, self._as_target(t))]
+                    targets = [t for t in targets
+                               if self._may_message(me, self._as_target(t), closed=True)]
                 elif not all(self._may_message(me, self._as_target(t)) for t in targets):
                     raise KaptyorkaError(self._unreachable(to))
             # before the reply door below: a held message opens no door
@@ -2047,6 +2065,8 @@ class Store:
         if viewer is None or pid == viewer or self._role_of(viewer) in ("admin", "manager"):
             return True
         if pid is not None and self._role_of(pid) == "manager":
+            return True
+        if self._open_sees(viewer, row):
             return True
         if pid is not None and self._is_team(pid):  # a team machine: by the session's project
             return self._team_reach(row, viewer)
@@ -2140,7 +2160,8 @@ class Store:
         """A session's name as person `viewer` may see it (the who() rule): the project is
         hidden unless the session is theirs or in a registered project they have a role in."""
         if viewer is not None and (row["person_id"] == viewer
-                                   or self._role(row["project"], viewer) is not None):
+                                   or self._role(row["project"], viewer) is not None
+                                   or self._open_sees(viewer, row)):
             return row["name"]
         return private_name(row["name"], row["machine"], row["tool"], row["project"])
 
@@ -2190,6 +2211,8 @@ class Store:
 
     def _unreachable(self, to) -> str:
         """Lock held. The refusal for a member's send to a session it may not reach."""
+        if self._open_team():
+            return UNREACHABLE_OPEN.format(to=to)
         return (UNREACHABLE_OFF if self._manager_off(self.clock()) else UNREACHABLE).format(to=to)
 
     def unreachable(self, to) -> str:
@@ -2221,9 +2244,20 @@ class Store:
                 and not (off and self._role_of(r["person_id"]) == "manager")
                 and (not limited or self._listed(viewer, r) or self._answers(sender_key, viewer, r))]
             match = self._named(recent, to, viewer)
-        match = match or [r for r in self.db.execute(
-            "SELECT * FROM agents WHERE name=? ORDER BY last_seen DESC LIMIT 1", (to,)).fetchall()
-            if not limited or self._listed(viewer, r)]
+        exact = viewer is not None and self._open_team()  # open: one person's session, or ask
+        if match and exact:
+            gone = [r for r in self.db.execute(  # the same name, gone in the last RECENT_S
+                "SELECT * FROM agents WHERE name=? AND last_seen > ? ORDER BY last_seen DESC",
+                (to, now - RECENT_S)).fetchall() if not limited or self._listed(viewer, r)
+                or self._answers(sender_key, viewer, r)]
+            self._one_person(match + gone, to, viewer)
+        if not match:
+            match = [r for r in self.db.execute(
+                "SELECT * FROM agents WHERE name=? ORDER BY last_seen DESC"
+                + ("" if exact else " LIMIT 1"), (to,)).fetchall()
+                if not limited or self._listed(viewer, r)]
+            if exact:
+                self._one_person(match, to, viewer)
         if match:
             return match[:1]
         people = self._people()
@@ -2282,6 +2316,7 @@ class Store:
         self._expire_doors(now)
         online = self._online_rows(now)
         by_key = {r["key"]: r for r in online}
+        open_team = self._open_team()
         out = []
         for m in self.db.execute("SELECT m.*, k.to_person FROM messages m LEFT JOIN knocks k"
                                  " ON k.id=m.knock_id WHERE m.read_at IS NULL ORDER BY m.id"):
@@ -2301,6 +2336,12 @@ class Store:
                         same[0] if len(same) == 1 else None)
                 elif target is None:  # held: the name may now belong to another person's session
                     target = next((r for r in online if r["name"] == m["to_name"]), None)
+                    if target is not None and open_team:  # open: only the same person's session
+                        was = self.db.execute("SELECT person_id FROM agents WHERE key=?",
+                                              (m["to_key"],)).fetchone()
+                        if was is None or was["person_id"] is None \
+                                or was["person_id"] != target["person_id"]:
+                            target = None
                     if target is not None:
                         sender = (self._as_target({"key": m["sender_key"], "person_id": None})
                                   if m["sender_key"].startswith("web:") else self.db.execute(
@@ -2554,9 +2595,36 @@ class Store:
         p = self.db.execute("SELECT name FROM people WHERE id=?", (person_id,)).fetchone()
         return p["name"] if p else ""
 
-    def _may_message(self, sender, target) -> bool:
-        """Same person, an admin sender, or an open door: one between these two sessions, or a
-        group door between their two people. A session of no person reaches only the admin."""
+    def _open_sees(self, viewer, row) -> bool:
+        """Lock held. The open team is on and person `viewer` may see and message the session
+        `row` (key, person_id, project when known) of another person: one in a registered
+        project, unless a team machine on either side is hidden from the other. A session in a
+        personal (unregistered) folder, a person's page and a session of no person are left to
+        the door rules."""
+        pid = row["person_id"]
+        if viewer is None or pid is None or (row["key"] or "").startswith("web:") \
+                or not self._open_team():
+            return False
+        if (self._is_team(pid) and self._hidden(pid, viewer)) \
+                or (self._is_team(viewer) and self._hidden(viewer, pid)):
+            return False
+        project = row["project"] if "project" in row.keys() else None
+        if project is None:
+            got = self.db.execute("SELECT project FROM agents WHERE key=?", (row["key"],)).fetchone()
+            project = got["project"] if got else None
+        return bool(project) and self._registered(project)
+
+    def open_sees(self, viewer: Optional[int], person_id: Optional[int], project: str) -> bool:
+        """For the page: may person `viewer` see a session of `person_id` in `project` by the
+        open team (_open_sees)?"""
+        with self.lock:
+            return self._open_sees(viewer, {"key": "", "person_id": person_id, "project": project})
+
+    def _may_message(self, sender, target, closed: bool = False) -> bool:
+        """Same person, an admin sender, the open team (both sessions in registered projects;
+        not with `closed`, which send("all") uses so it reaches what it reaches without it),
+        or an open door: one between these two sessions, or a group door between their two
+        people. A session of no person reaches only the admin."""
         sp, tp = sender["person_id"], target["person_id"]
         if sp is not None and sp == tp:
             return True
@@ -2573,6 +2641,9 @@ class Store:
             return True
         if (self._is_team(tp) and self._hidden(tp, sp)) or (self._is_team(sp) and self._hidden(sp, tp)):
             return False  # hidden stays hidden, even behind an open door
+        if not closed and self._open_sees(sp, target) and (
+                sender["key"].startswith("web:") or self._open_sees(tp, sender)):
+            return True
         if self._wrote_to(target["key"], sender["key"]):
             return True  # one hop back: the answer to a session that wrote to this one
         return self.db.execute(
@@ -2655,6 +2726,29 @@ class Store:
         match = self._named(online, to, viewer)
         return match[0] if match else None
 
+    def _choices(self, rows, viewer) -> str:
+        """Sessions as a refusal lists them for person `viewer`: name (#id, person, machine,
+        project); a project the viewer may not see stays hidden."""
+        out = []
+        for r in rows:
+            shown = self._shown(r, viewer)
+            out.append(f"{shown} ({session_id(r['key'])}, {self._person_name(r['person_id']) or '?'},"
+                       f" {r['machine']}, {r['project'] if shown == r['name'] else PRIVATE})")
+        return "; ".join(out)
+
+    def _one_person(self, rows, to, viewer) -> None:
+        """Lock held. Open team: `to` must name the session of one person. Sessions of two or
+        more match: refused with the list, so the sender asks its person which one is meant."""
+        seen, unique = set(), []
+        for r in rows:
+            if r["key"] not in seen:
+                seen.add(r["key"])
+                unique.append(r)
+        if len({r["person_id"] for r in unique}) > 1:
+            raise KaptyorkaError(f"not sent: {to} matches sessions of more than one person: "
+                                 + self._choices(unique, viewer) + ". Ask your person which one"
+                                 " they mean, then send to its #id.")
+
     def _named(self, rows, to, viewer):
         """The rows `to` names: a name, a handle (session_id), a name as `viewer` sees it
         (the project hidden), then a label. Several by a hidden name or a label: an error
@@ -2663,12 +2757,20 @@ class Store:
         match = match or [r for r in rows if session_id(r["key"]) == to]
         if not match:
             match = [r for r in rows if self._shown(r, viewer) == to]
+            if len(match) > 1 and viewer is not None and self._open_team():
+                raise KaptyorkaError(f"not sent: several sessions are named {to}: "
+                                     + self._choices(match, viewer) + ". Ask your person which"
+                                     " one they mean, then send to its #id.")
             if len(match) > 1:
                 raise KaptyorkaError(f"several sessions are named {to}; use one of: " + ", ".join(
                     session_id(r["key"]) + (f" ({r['label']})" if r["label"] else "")
                     for r in match))
         if not match:
             match = [r for r in rows if r["label"] and r["label"].lower() == to.lower()]
+            if len(match) > 1 and viewer is not None and self._open_team():
+                raise KaptyorkaError(f"not sent: several sessions are named {to}: "
+                                     + self._choices(match, viewer) + ". Ask your person which"
+                                     " one they mean, then send to its #id.")
             if len(match) > 1:
                 raise KaptyorkaError(f"several sessions are named {to}: "
                                      + ", ".join(self._shown(r, viewer) for r in match))

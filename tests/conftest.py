@@ -173,6 +173,15 @@ def every_folder_is_a_team_project(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def doors_by_default(monkeypatch):
+    """Tests written before the open team keep the door rules: a hub with no open_team row is
+    closed here. Open-team tests switch it on (tests/test_open_team.py)."""
+    from kaptyorka import store
+
+    monkeypatch.setattr(store, "OPEN_TEAM_DEFAULT", False)
+
+
+@pytest.fixture(autouse=True)
 def no_real_gpu(monkeypatch):
     """The bridge's use reading never finds the real nvidia-smi; tests give a fake one."""
     from kaptyorka import usage

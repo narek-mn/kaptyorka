@@ -7,7 +7,7 @@ from kaptyorka import __version__
 from kaptyorka.hub_feed import knocks as hub_knocks
 from kaptyorka.hub_feed import session_row
 from kaptyorka.rules import HEADING as RULES_HEADING, TRAILER as RULES_TRAILER
-from kaptyorka.secure.kap_fence import fence, inline
+from kaptyorka.secure.kap_fence import SEND_RULE, fence, inline
 from kaptyorka.tricks import check_tricks
 from kaptyorka.store import OFF_ROUTE, Agent, KaptyorkaError, Note, Store, attach_line
 
@@ -100,7 +100,8 @@ def _you(store, ws, agent: Agent, principal, unread: int) -> str:
         line += f"{_plural(len(others), 'other')} online: {names}. "
     elif principal is not None:
         line += "No one else online. "
-    line += f"{_plural(unread, 'unread message')}. Only sessions in team project folders reach the hub."
+    line += f"{_plural(unread, 'unread message')}. Only sessions in team project folders reach the hub. "
+    line += SEND_RULE
     if principal is not None:
         mine = ws.facts(principal.device_id).get("harness", {}).get(agent.tool)
         if mine and (mine["hooks"] is False or mine["skills"] is False):

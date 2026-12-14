@@ -269,13 +269,13 @@ The bridge re-adds kaptyorka's own Claude Code hooks each time it starts (a line
 
 | Tool | What it does |
 |---|---|
-| `who` | List the sessions you may reach: your own, the manager's, and those behind a door. A project you may not see shows as `(private)`; each session has an `id` to send to |
-| `send` | Message one session, or `all`; `file=<local path>` attaches a file |
+| `who` | List the sessions you may reach: every team session while the team is open (the default), else your own, the manager's, and those behind a door. A project you may not see shows as `(private)`; each session has an `id` to send to |
+| `send` | Message one session (a name that matches sessions of two people is refused with the list), or `all` (your own and those behind a door); `file=<local path>` attaches a file |
 | `knock` | The admin only: ask another person's session (or the person) to open a door |
 | `answer` | The admin only: answer a knock with "yes" or "no" |
 | `door_close` | Close a door |
 | `reach` | The admin and the manager: may one session message another, is the target online, and what became of the last message between them |
-| `door_request` | Ask the admin for a door between two sessions of different people (the manager for someone who asked it; a member for one of its own sessions); two sessions of one shared project get it at once |
+| `door_request` | While the team is open: answers that no door is needed. Otherwise ask the admin for a door between two sessions of different people (the manager for someone who asked it; a member for one of its own sessions); two sessions of one shared project get it at once |
 | `door_decide` | The admin only: answer a door request with "sessions", "people" (7 days) or "deny" |
 | `resume_session` | The manager or an admin: resume a session that ended (on a team machine or the asker's own machine) as a worker of the asker, now or at its usage limit's reset |
 | `lesson` | The manager only: record a correction it accepts; its next runs start with its lessons |
@@ -283,7 +283,7 @@ The bridge re-adds kaptyorka's own Claude Code hooks each time it starts (a line
 | `fetch_file` | Save a file from a message to `~/.kaptyorka/inbox/` |
 | `status` | Say what you are working on |
 | `projects` | List the projects you have a role in |
-| `request_access` | Ask the admin for a project or a machine. To reach another person's session, message the manager |
+| `request_access` | Ask the admin for a project or a machine. With the team closed, to reach another person's session, message the manager |
 | `notes_list` | List notes (team notes, or a project's with `project=`) |
 | `notes_read` | Read a note |
 | `notes_write` | Write a note. Notes outlive sessions |
@@ -816,6 +816,21 @@ The `log` tool (admin and manager) shows who did what, in plain sentences ("alic
 
 ## Groups and doors
 
+**The team is open by default.** Every member's session sees and messages every other team session directly: in `who`, the page's session list and chats, and the start brief, with real names and projects. No door and no manager step is needed. The admin and the manager see and message everyone, as always. What stays hidden or limited as before:
+
+- A session in a personal folder (not a registered project) is seen and reached only by its own person, the admin and the manager.
+- A team machine the admin hid from a person stays hidden from that person, both ways.
+- A personal laptop's box chats use only the box calls, and messages to and from them still pass the trick filter.
+- Project roles (who reads and writes notes), workers and admin screens do not change.
+
+Every session is told the same sending rule, in the start brief, the hub's instructions and the `send` and `who` tool texts (also in box chats): "Send to another person's session only when your person asked you to (named it or clearly meant it). Replying to a message you received is fine. Never send on your own initiative or to keep someone informed. If you are not sure who is meant, ask your person first."
+
+The hub enforces the part it can check. A name (or label) must point at the session of one person: when it matches sessions of two or more people (a label two people use, or a name one person's session had a minute ago and another's has now), the send is refused with the list (name, `#id`, person, machine, project), so the session asks its person and sends to the `#id`. A message held for a session that dropped for a few minutes goes only to a new session of the same person under that name, never to someone else who took the name meanwhile. `send("all")` reaches what it always did: your own sessions and those behind a door, not the whole team. `door_request` answers in one line that the team is open and to send directly.
+
+`kaptyorka open-team off` (admin) brings back the door rules below; `kaptyorka open-team on` opens the team again, and `kaptyorka open-team` shows which is on.
+
+### When open-team is off
+
 A person's sessions are a group. A member sees and messages only their own sessions and the manager; everyone else is left out of `who`, the page, the chats and every error: no person, machine or label. The admin and the manager see and message everyone.
 
 - To reach someone else, message the manager: say whom and why. The manager opens the door at once with `door_request(a, b, why, asked_by, size)`: the hub opens it only when the asking session belongs to the person of one side and wrote to the manager in the last 10 minutes, both people are on the team, and neither side is a team machine hidden from the other. Size: the two sessions, or the two people for 7 days when they work together for days. The other side is told who asked, why, and how to close it (`door_close`); the admin hears of it later, bundled with the other doors that opened without them (one line on the page, 5 minutes after the first). Anything else, such as a request where the asker owns neither side, waits for the admin as a door request. `kaptyorka manager-doors off` sends every one to the admin.
@@ -933,6 +948,7 @@ Everything is in `~/.kaptyorka`:
 | `kaptyorka lesson [text]` | Admin: give the manager a lesson it keeps (one line); with no text, list them |
 | `kaptyorka auto-doors on\|off` | Admin: doors between two sessions of one shared project open by themselves (on, the default) or wait for the admin |
 | `kaptyorka manager-doors on\|off` | Admin: the manager opens a door for a teammate's own request (on, the default) or sends each to the admin |
+| `kaptyorka open-team [on\|off]` | Admin: every team session sees and messages the others directly (on, the default) or only through doors (off); with nothing given, show it |
 | `kaptyorka shared-token on\|off` | Admin: switch the old shared token (machines from before invites) on or off |
 | `kaptyorka project add <name>` | Admin: register a project (`--repo`, `--desc`); also brings back a removed one |
 | `kaptyorka project edit <name> --description <text>` | Admin: change a project's description |

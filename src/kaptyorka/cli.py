@@ -915,6 +915,20 @@ def _manager_doors(args) -> int:
                      f"the manager opens doors for a teammate's own request: {args.state}")
 
 
+def _open_team(args) -> int:
+    if args.state is None:
+        got = _admin_call("GET", "/api/settings", None)
+        if got is None or got[0] != 200:
+            print(_problem(got) if got else "the hub did not answer", file=sys.stderr)
+            return 1
+        print("open team: " + ("on" if got[1].get("open_team") else "off"))
+        return 0
+    return _admin_do("POST", "/api/settings", {"open_team": args.state == "on"},
+                     "open team: " + ("on: every team session sees and messages the others directly"
+                                      if args.state == "on" else
+                                      "off: members reach their own sessions and the manager; doors as before"))
+
+
 def _shared_token(args) -> int:
     return _admin_do("POST", f"/api/legacy/{args.state}", {}, f"the shared token is {args.state}")
 
@@ -1526,6 +1540,10 @@ def entry() -> None:
                         " (on, the default) or send each to the admin (off)")
     md.add_argument("state", choices=("on", "off"))
     md.set_defaults(run=_manager_doors)
+    ot = sub.add_parser("open-team", help="let every team session see and message every other one"
+                        " without doors (on, the default) or only through doors (off); no state: show it")
+    ot.add_argument("state", nargs="?", choices=("on", "off"))
+    ot.set_defaults(run=_open_team)
     st = sub.add_parser("shared-token", help="switch the old shared token (machines from before invites) on or off")
     st.add_argument("state", choices=("on", "off"))
     st.set_defaults(run=_shared_token)

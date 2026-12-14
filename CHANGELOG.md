@@ -4,6 +4,7 @@
 
 - `hubchat list` (Linux and Mac) warns when SSH agent forwarding is on for a host in `~/.ssh/config` (or for every host): a machine you connect to, also through Orca, could use your SSH key. It asks `ssh -G` as you, connects nowhere, and prints only the host names.
 - README: a "Using Orca" note for personal laptops (agents on team machines over SSH, clipboard setting off, no agent forwarding, "full access" default).
+- **The team is open by default.** Members' sessions now see and message every session on the team directly (in `who`, the page and the brief, with real names and projects), with no door and no manager step; sessions in personal folders, team machines the admin hid, and box chats' limits stay as they were. Every session is told one sending rule: send to another person's session only when your person asked you to, reply freely, never on your own initiative, and ask your person when unsure who is meant. A name that matches sessions of two people is refused with the list, a held message goes only to the same person, and `send("all")` is unchanged. `kaptyorka open-team off` brings back the door rules.
 
 ## 0.10.2
 

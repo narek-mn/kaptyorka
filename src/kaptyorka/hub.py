@@ -39,7 +39,8 @@ from kaptyorka.hub_feed import knocks as hub_knocks
 from kaptyorka.manager import ManagerStore
 from kaptyorka.memory import MemoryStore, check_state
 from kaptyorka.secrets_check import check_secrets, labelled_values
-from kaptyorka.store import (MAX_FILE, MAX_IDENT, OFF_LINE, OFF_ROUTE, ONLINE_S, PERSONAL, RECENT_S, Agent,
+from kaptyorka.secure.kap_fence import SEND_RULE
+from kaptyorka.store import (MAX_FILE, MAX_IDENT, OFF_LINE, OFF_ROUTE, ONLINE_S, OPEN_DOORS, PERSONAL, RECENT_S, Agent,
                               KaptyorkaError, MessageHeld, Principal, Store, attach_line, clean, machine_name,
                               session_id)
 from kaptyorka.workers import HUB_KEY, LIVE, MAX_FACT, STARTUP_S, WorkerStore, _git as clean_git, clean_facts, safe_name
@@ -195,11 +196,12 @@ INVITE_WEB = ("<form method=post action='{action}'><button class=btn>Open the pa
 
 INSTRUCTIONS = (
     "kaptyorka connects you with the other coding agents on this team. "
-    "who() lists the sessions you may reach; send(to, text) messages one by name or 'all'. "
-    "You may message your own person's sessions and the manager. To reach another person's "
-    "session, message the manager with whom and why; when who() shows the manager switched off, "
-    "ask with door_request instead. Only the admin opens a door. door_close(to) "
-    "ends a door; "
+    "who() lists the sessions you may reach; send(to, text) messages one by name or #id, or "
+    "'all' (your own sessions and those behind a door). " + SEND_RULE + " "
+    "When the team is open (the default) who() shows every team session and you message it "
+    "directly. When it is not, you reach your own person's sessions and the manager; to reach "
+    "another person's session, message the manager with whom and why, or use door_request when "
+    "who() shows the manager switched off. door_close(to) ends a door; "
     "inbox() reads your messages; status(text) says what you are working on; "
     "notes_list/notes_read/notes_write share a team board, one text per topic; "
     "pass project to use that project's notes. projects() lists the projects you have a role in. "
@@ -214,6 +216,17 @@ INSTRUCTIONS = (
     "refuses, and nothing from it reaches the hub, until the user puts the session on the team "
     "with /hub team [project] (or join_team, only when the user asked)."
 )
+WHO_DOC = (
+    "Online sessions you may reach: when the team is open (the default) every team session, "
+    "else your own, the manager's, and those behind a door the admin opened. Name, id, label, "
+    "person, machine, tool, project, status, activity, last seen. A project you may not see "
+    "shows as (private), in the name too; send to its id then. " + SEND_RULE)
+SEND_DOC = (
+    "Send text to one session by name, #id or label, or to 'all' (your own sessions and those "
+    "behind a door; the manager: also 'admins', every admin's online sessions, else their page). "
+    "A name that matches sessions of more than one person is refused with the list: ask your "
+    "person which one. file: the local path of one file to attach (png jpg gif webp svg txt md "
+    "log json csv pdf, up to 5 MB). " + SEND_RULE)
 NAME_A_PROJECT = ("this session coordinates across projects, so name the project:"
                   " work(project, task) with one of your projects")
 
@@ -350,14 +363,10 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
         principal = principal_of(ctx.headers or {})
         return identify(ctx.headers or {}, principal), principal
 
-    @server.tool()
+    @server.tool(description=WHO_DOC)
     @_tool_errors
     def who(ctx: Context) -> List[dict]:
-        """Online sessions you may reach: your own, the manager's, and those behind a door
-        the admin opened. Name, id, label, person, machine, tool, project, status, activity,
-        last seen. A project you may not see shows as (private), in the name too; send to its
-        id then. To reach anyone else, message the manager, or use door_request when a row
-        shows the manager switched off."""
+        # the description is WHO_DOC
         agent, principal = caller(ctx)
         now = store.clock()
         names = admin_ops.names(store)
@@ -917,12 +926,10 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
             tell(f"web:{name}", f"Doors opened without you: {listed}. Turn these off with"
                                 " kaptyorka auto-doors off or kaptyorka manager-doors off.")
 
-    @server.tool()
+    @server.tool(description=SEND_DOC)
     @_tool_errors
     async def send(to: str, text: str, ctx: Context, file: str = "") -> str:
-        """Send text to one session by name or label, or to 'all' (the manager: also 'admins',
-        every admin's online sessions, else their page). file: the local path of one file to
-        attach (png jpg gif webp svg txt md log json csv pdf, up to 5 MB)."""
+        # the description is SEND_DOC
         file_id = None
         if file:
             m = re.fullmatch(r"id:(\d+)", file)
@@ -1082,6 +1089,8 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
         agent, principal = caller(ctx)
         if principal.legacy:
             raise KaptyorkaError(OWN_TOKEN)
+        if store.open_team():
+            return OPEN_DOORS
         manager_asks = principal.role == "manager"
         a_key = agent.key if (not a and not manager_asks) else \
             _door_side(a, principal, own=not (manager_asks or principal.is_admin()))
@@ -2479,7 +2488,7 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
         state, reason, row = manager_state()
         return JSONResponse({
             "retention_days": store.retention_days(), "auto_doors": store.auto_doors(),
-            "manager_doors": store.manager_doors(),
+            "manager_doors": store.manager_doors(), "open_team": store.open_team(),
             "manager_model": mm.model(), "manager_effort": mm.effort(),
             "manager_enabled": mm.enabled(),
             "manager_state": state, "manager_reason": reason,
@@ -2496,14 +2505,14 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
         body = await request.json()
         by = request.scope["state"]["principal"].person_name
         try:
-            for key in ("auto_doors", "manager_doors"):
+            for key in ("auto_doors", "manager_doors", "open_team"):
                 if key in body:
                     store.set_auto_doors(body[key], by, key)
             if "close_left" in body:
                 store.set_close_left(body["close_left"], by)
             if "manager_model" in body or "manager_effort" in body:
                 mm.set_model(body.get("manager_model"), body.get("manager_effort"), by)
-            if "retention_days" in body or not ({"auto_doors", "manager_doors", "close_left",
+            if "retention_days" in body or not ({"auto_doors", "manager_doors", "open_team", "close_left",
                                                  "manager_model", "manager_effort"} & set(body)):
                 store.set_retention_days(body.get("retention_days"), by)
         except KaptyorkaError as e:
@@ -2511,6 +2520,7 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
         return JSONResponse({"retention_days": store.retention_days(),
                              "auto_doors": store.auto_doors(),
                              "manager_doors": store.manager_doors(),
+                             "open_team": store.open_team(),
                              "close_left": store.close_left(),
                              "manager_model": mm.model(), "manager_effort": mm.effort()})
 
