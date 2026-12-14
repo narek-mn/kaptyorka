@@ -204,7 +204,7 @@ def from_box(person: str, say, ask_code, ask_paste) -> str:
         " another terminal.")
     got = (ask_paste() or "").strip()
     if got and not kc.TOKEN_RX.fullmatch(got):
-        say("  That does not look like a token; none was saved. Later:  hubchat token-rotate")
+        say("  That does not look like a token; none was saved. Later:  kaptyorka token-rotate")
         return ""
     return got
 

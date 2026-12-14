@@ -60,7 +60,7 @@ REFUSED = (errno.EPERM, errno.EACCES, errno.ECONNREFUSED, errno.ENETUNREACH, err
 def fail(wall: str, what: str) -> None:
     what = "".join(c if c.isprintable() else "?" for c in str(what))
     print(f"wallcheck: wall {wall} is missing: {what}. The tool was not started.", file=sys.stderr, flush=True)
-    print("Next: run  hubchat list  and send its self-check lines to your team admin (this is the macOS TEST "
+    print("Next: run  kaptyorka list  and send its self-check lines to your team admin (this is the macOS TEST "
           "VERSION: a macOS update may have changed a wall).", file=sys.stderr, flush=True)
     sys.exit(1)
 

@@ -1,0 +1,32 @@
+#!/bin/sh
+# kaptyorka (the person's tool on a personal laptop; /usr/local/bin/hubchat is its old name).
+# add, remove, list, update-tools and token-rotate go to the root program through the sudo rule;
+# join, leave, page and repair run as the person, who types their own password for sudo.
+L=/usr/local/libexec/kaptyorka
+case "$(uname)" in Darwin) E=/private/etc/kaptyorka; OPEN=open;; *) E=/etc/kaptyorka; OPEN=xdg-open;; esac
+case "$1" in
+join)
+  [ $# -eq 2 ] || { echo "kaptyorka: usage: kaptyorka join LINK  (the new link from your team admin)" >&2; exit 2; }
+  exec sudo "$L/installer" rejoin "$2" ;;
+leave)
+  [ $# -eq 1 ] || { echo "kaptyorka: usage: kaptyorka leave" >&2; exit 2; }
+  printf 'Leave the team and remove kaptyorka from this computer? Your team folders go back to you. [y/N] '
+  read -r a || a=
+  case "$a" in y|Y|yes|YES) exec sudo "$L/installer" remove ;; *) echo "Nothing changed."; exit 0 ;; esac ;;
+repair)
+  [ $# -eq 1 ] || { echo "kaptyorka: usage: kaptyorka repair" >&2; exit 2; }
+  exec sudo "$L/installer" repair ;;
+page)
+  ip=; port=
+  while IFS='=' read -r k v; do
+    case "$k" in hub_ip) ip=$v;; hub_port) port=$v;; esac
+  done < "$E/relay.conf" 2>/dev/null
+  case "$ip:$port" in
+    *[!0-9A-Za-z.:-]*|:*|*:) echo "kaptyorka: this computer has no hub address: run  kaptyorka join LINK" >&2; exit 2 ;;
+  esac
+  case "$ip" in *:*) url="https://[$ip]:$port/" ;; *) url="https://$ip:$port/" ;; esac
+  echo "$url"
+  "$OPEN" "$url" >/dev/null 2>&1 || echo "(could not open a browser: open that address yourself)"
+  exit 0 ;;
+esac
+exec sudo -n "$L/hubchat-root" "$@"

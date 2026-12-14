@@ -287,7 +287,7 @@ def box_profile(box: str, person: str, proxy_port: int, darwin_dir: str = "", ex
         "(deny mach-lookup " + " ".join(f'(global-name "{n}")' for n in MACH_DENY) + ")",
     ]
     if extra.strip():
-        lines += [";; local additions from " + PROFILE_EXTRA + " (root only; hubchat list warns)", extra.strip()]
+        lines += [";; local additions from " + PROFILE_EXTRA + " (root only; kaptyorka list warns)", extra.strip()]
     return "\n".join(lines) + "\n"
 
 
@@ -440,7 +440,7 @@ def daemons(py: str, boxes: List[str]) -> Dict[str, bytes]:
 
 def sudoers_text(person: str) -> str:
     kc.check_person(person)
-    return (f"# kaptyorka (secure design v2, 10.1; TEST VERSION): {person} may start team chats and use hubchat.\n"
+    return (f"# kaptyorka (secure design v2, 10.1; TEST VERSION): {person} may start team chats and use kaptyorka.\n"
             f"Defaults!{ENTER}, {HUBCHAT_ROOT} env_reset, !mail_badpass, !mail_no_perms\n"
             f"{person} ALL=(root) NOPASSWD: {ENTER}, {HUBCHAT_ROOT}\n")
 

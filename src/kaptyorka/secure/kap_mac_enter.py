@@ -203,10 +203,10 @@ def main(argv) -> int:
             raise kc.Refuse("the current folder is gone")
         hit = km.team_folder(cwd, person)
         if not hit:
-            raise kc.Refuse(f"{kc.shown(cwd)} is not a team folder (run hubchat list)")
+            raise kc.Refuse(f"{kc.shown(cwd)} is not a team folder (run kaptyorka list)")
         name, box = hit[0], person
         if name != kc.MEMORY and name not in kr.load_folders(person):
-            raise kc.Refuse(f"{name} is not one of your team folders (run hubchat list)")
+            raise kc.Refuse(f"{name} is not one of your team folders (run kaptyorka list)")
         km.repair_before_start(person, box)
         problems = km.outside_check(person, box)
         if problems:

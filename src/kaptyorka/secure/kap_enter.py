@@ -129,7 +129,7 @@ def main(argv) -> int:
             raise kc.Refuse("the current folder is gone")
         hit = kc.team_folder(cwd, person)
         if not hit:
-            raise kc.Refuse(f"{kc.shown(cwd)} is not a team folder (run hubchat list)")
+            raise kc.Refuse(f"{kc.shown(cwd)} is not a team folder (run kaptyorka list)")
         name = hit[0]
         folders = kr.load_folders(person)
         if name == kc.MEMORY:
@@ -137,9 +137,9 @@ def main(argv) -> int:
         elif name in folders:
             box = folders[name]["box"]
         else:
-            raise kc.Refuse(f"{name} is not one of your team folders (run hubchat list)")
+            raise kc.Refuse(f"{name} is not one of your team folders (run kaptyorka list)")
         if kc.view_path(person, name) not in kr.mount_flags():
-            raise kc.Refuse(f"the team folder {name} is not mounted (run hubchat list)")
+            raise kc.Refuse(f"the team folder {name} is not mounted (run kaptyorka list)")
         boxes = sorted({box, person})
         cover_cut = repair(person, box, name)
         problems = kr.outside_check(person, boxes)

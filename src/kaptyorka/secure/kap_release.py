@@ -12,7 +12,7 @@ once, on the owner's computer, from a checkout:
 
   ssh-keygen -t ed25519 -C kaptyorka-release -f ~/.ssh/kaptyorka-release   # asks a passphrase
   python3 -I src/kaptyorka/secure/kap_release.py set-key ~/.ssh/kaptyorka-release.pub
-  # it sets RELEASE_KEY here and the KEY= line of the README's install steps: commit both. Back
+  # it sets RELEASE_KEY here and the KEY= line of the README's install steps and of install.sh: commit both. Back
   # up the private key once, offline, under its passphrase. There is no key rotation: a lost
   # key means every laptop installs again by hand.
 
@@ -195,14 +195,15 @@ def set_key(pub_path: str) -> int:
     with open(me, "w") as f:
         f.write(new)
     print(f"RELEASE_KEY is now {key}")
-    readme = os.path.join(os.path.dirname(me), "..", "..", "..", "README.md")
-    if os.path.isfile(readme):   # a checkout: the README's install steps carry the same key
-        text = open(readme).read()
-        new, n = re.subn(r"^KEY='[^'\n]*'", f"KEY='{key}'", text, flags=re.M)
-        with open(readme, "w") as f:
-            f.write(new)
-        print(f"README.md: {n} KEY= line(s) set.")
-    print("Commit both files. The release page carries the key from this file (publish.yml).")
+    for fname in ("README.md", "install.sh"):   # a checkout: the install steps carry the same key
+        path = os.path.join(os.path.dirname(me), "..", "..", "..", fname)
+        if os.path.isfile(path):
+            text = open(path).read()
+            new, n = re.subn(r"^KEY='[^'\n]*'", f"KEY='{key}'", text, flags=re.M)
+            with open(path, "w") as f:
+                f.write(new)
+            print(f"{fname}: {n} KEY= line(s) set.")
+    print("Commit the changed files. The release page carries the key from this file (publish.yml).")
     return 0
 
 

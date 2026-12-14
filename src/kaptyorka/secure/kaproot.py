@@ -135,10 +135,10 @@ def caller_person() -> str:
     """The person who called through sudo: sudo's SUDO_UID (sudo refuses a spoofed SUDO_USER and
     -E: MEASURED, 07 section 3). The name must be a known person of this laptop."""
     if os.geteuid() != 0:
-        raise Refuse("run through the launcher or hubchat (sudo)")
+        raise Refuse("run through the launcher or kaptyorka (sudo)")
     uid = os.environ.get("SUDO_UID", "")
     if not uid.isdigit():
-        raise Refuse("run through the launcher or hubchat (sudo)")
+        raise Refuse("run through the launcher or kaptyorka (sudo)")
     try:
         name = pwd.getpwuid(int(uid)).pw_name
     except KeyError:
@@ -787,7 +787,7 @@ def hide_view(person: str, name: str, box: str, mi: Optional[List[dict]] = None,
 
 def hidden_problem(person: str, name: str, box: str, mi: List[dict]) -> Optional[str]:
     """The view is shared, or a tool folder or file (or git's) that the walk found is not
-    covered. A walk cut by its bounds is not a problem here: enter and hubchat list say it."""
+    covered. A walk cut by its bounds is not a problem here: enter and kaptyorka list say it."""
     where = kc.view_path(person, name)
     view = [m for m in mi if m["point"] == where]
     if not view:
@@ -1165,7 +1165,7 @@ def outside_check(person: str, boxes: List[str]) -> List[str]:
         if r.returncode != 0 or len(links) != 1 or ": lo:" not in links[0]:
             bad.append(f"network namespace kapbox-{box} does not hold exactly lo")
     for top in (kc.LIBEXEC, kc.ETC, kc.OPT, kc.TOOLS_DIR, f"/etc/sudoers.d/kaptyorka-{person}",
-                "/etc/profile.d/kaptyorka.sh", "/usr/local/bin/hubchat"):
+                "/etc/profile.d/kaptyorka.sh", *kc.BOX_BINS):
         p = _tree_problem(top)
         if p:
             bad.append(p)
@@ -1472,7 +1472,7 @@ def stop_box_units(box: str) -> None:
 
 def drop_box(person: str, box: str, delete_home: bool = True) -> None:
     """Remove a box: its units, account, groups and files. Its team folders must already be
-    gone (hubchat remove)."""
+    gone (kaptyorka remove)."""
     stop_box_units(box)
     if box == person:
         drop_view_mount(person, kc.MEMORY)

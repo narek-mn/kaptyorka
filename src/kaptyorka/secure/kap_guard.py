@@ -16,7 +16,7 @@
 
 Root, from kaptyorka-guard.service, in the computer's own mount namespace (its covers must be
 the person's). It watches with inotify (never following a link), looks at everything again every
-RESYNC seconds and on SIGHUP (hubchat add sends one), and after an overflow of events. Box-
+RESYNC seconds and on SIGHUP (kaptyorka add sends one), and after an overflow of events. Box-
 written names are only ever compared with fixed lists, never run or followed. Installed as
 /usr/local/libexec/kaptyorka/guard. Standard library only.
 """

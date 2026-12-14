@@ -1,12 +1,12 @@
 #!/usr/bin/python3 -I
 """hubchat-root on macOS (secure design v2, 4.9 and 10; TEST VERSION): add, remove, list,
 token-rotate, update-tools, as on Linux. Root, reached only through the sudo rule
-(/usr/local/bin/hubchat is one line: exec sudo -n ... "$@"). It never talks to the hub.
+(/usr/local/bin/kaptyorka is a short script: exec sudo -n ... "$@"). It never talks to the hub.
 
 A team folder lives at /Users/Shared/kaptyorka/<person>/<name>, owned by the box, group the share
 group (the person and the box), with an inherited ACL so files either side makes stay editable by
 both. The person keeps a shortcut (a symlink) where the folder was. macOS has no mount that could
-give her a view without symlinks and programs, so the box's files there are as they are: hubchat
+give her a view without symlinks and programs, so the box's files there are as they are: kaptyorka
 list and enter name the ones that can run code when her own tools open them.
 
 Installed as /usr/local/libexec/kaptyorka/hubchat-root on macOS.
@@ -32,12 +32,12 @@ else:
     import kaproot as kr
 
 Refuse = kc.Refuse
-USAGE = hc.USAGE.replace("  --separate    give this folder a box of its own\n", "") + \
+USAGE = hc.USAGE.replace("--separate (a box of its own), ", "") + \
     "\n\n" + km.TEST_NOTICE + "\nOn macOS: no --separate boxes, and one OpenCode 1 window per box at a time."
 SHORT = hc.SHORT
 NOT_COVERED = ("  Note (macOS): your own programs see the team folder exactly as team chats left it. Tool settings",
                "  in it (.claude, .codex, .cursor, .vscode, .mcp.json, .envrc, .git/config, .git/hooks ...) can",
-               "  run code when your own tools, editor or git open it: hubchat list names the ones that changed.",
+               "  run code when your own tools, editor or git open it: kaptyorka list names the ones that changed.",
                "  git typed here runs in the box: never add this folder to git's safe.directory.")
 
 
@@ -73,7 +73,7 @@ def check_source(person: str, path: str):
     finally:
         os.close(rfd)
     if km.team_folder(real, person):
-        raise Refuse(f"{kc.shown(path)} is already a team folder; see: hubchat list")
+        raise Refuse(f"{kc.shown(path)} is already a team folder; see: kaptyorka list")
     if real == home or not kc.under(real, home):
         raise Refuse(f"{kc.shown(path)} must be a folder inside your home, not the home itself")
     if kc.under(real, home + "/.ssh") or os.path.basename(real).startswith(".") or kc.under(real, home + "/Library"):
@@ -100,7 +100,7 @@ def hc_check_fds(real: str, pw):
         if st.st_uid != pw.pw_uid or pst.st_uid != pw.pw_uid:
             raise Refuse(f"{real} and the folder holding it must be yours")
         if st.st_dev != pst.st_dev or st.st_dev != os.stat(km.TEAMAREA).st_dev:
-            raise Refuse(f"{real} is on another disk than the team area. Copy it into your home first, then hubchat "
+            raise Refuse(f"{real} is on another disk than the team area. Copy it into your home first, then kaptyorka "
                          "add the copy")
         p = real
         while kc.under(p, pw.pw_dir) and p != pw.pw_dir:
@@ -265,7 +265,7 @@ def add_git(person: str, url: str, name: str) -> None:
                 km.drop_chat(p.pid)
             if rc != 0:
                 raise Refuse(f"git clone failed inside the box (exit {rc}); nothing was kept. Check the URL. For a "
-                             "private repository use its git@host:path address and add the box's SSH key (hubchat "
+                             "private repository use its git@host:path address and add the box's SSH key (kaptyorka "
                              "list shows it) to your git account")
             kr.write_file(kr.since_stamp(box, name), "", 0o600)
             os.symlink(top, name, dir_fd=pfd)
@@ -294,7 +294,7 @@ def find_entry(person: str, target: str, folders) -> dict:
         hit = km.team_folder(cand, person)
         if hit and not hit[1] and hit[0] in folders:
             return folders[hit[0]]
-    raise Refuse(f"{kc.shown(target)} is not one of your team folders (run hubchat list)")
+    raise Refuse(f"{kc.shown(target)} is not one of your team folders (run kaptyorka list)")
 
 
 def return_place(person: str, entry: dict):
@@ -388,7 +388,7 @@ def remove(person: str, target: str, uninstall: bool = False) -> None:
            "  only plain settings are left in .git/config, and git hooks were moved aside.",
            *[f"  {n}" for n in notes],
            *([] if uninstall else
-             ["  If a team chat may have leaked the box's Claude token, give it a new one: hubchat token-rotate"]))
+             ["  If a team chat may have leaked the box's Claude token, give it a new one: kaptyorka token-rotate"]))
     if traps:
         kr.say("  Team chats may have changed these files, which can run code when a program of yours opens "
                "them (your own AI tool, your editor, a build). Read them before you trust the folder:",
@@ -396,7 +396,7 @@ def remove(person: str, target: str, uninstall: bool = False) -> None:
                *([f"    {kr.trap_cut(traps)}"] if kr.trap_cut(traps) else []))
 
 
-def list_all(person: str) -> None:
+def list_all(person: str, verbose: bool = False) -> None:
     folders = kr.load_folders(person)
     box = person
     running = km.chats(box)
@@ -405,10 +405,13 @@ def list_all(person: str) -> None:
         f = folders[name]
         where = km.team_path(person, name)
         inside = [f"{r.get('tool')} (pid {r.get('pid')})" for r in running if kc.under(r.get("cwd", ""), where)]
-        kr.say(f"  {name}", f"    shortcut: {f['shortcut'] or '-'}", f"    place:    {where}",
-               f"    size:     {hc.human(kr.tree_size(where))}", f"    box:      {kc.box_user(box)}",
-               *([f"    from:     {f['source']}"] if f.get("source") else []),
-               f"    chats:    {', '.join(inside) if inside else 'none running'}")
+        if verbose:
+            kr.say(f"  {name}", f"    shortcut: {f['shortcut'] or '-'}", f"    place:    {where}",
+                   f"    size:     {hc.human(kr.tree_size(where))}", f"    box:      {kc.box_user(box)}",
+                   *([f"    from:     {f['source']}"] if f.get("source") else []),
+                   f"    chats:    {', '.join(inside) if inside else 'none running'}")
+        else:
+            kr.say(f"  {name}  {hc.human(kr.tree_size(where))}  chats: {', '.join(inside) if inside else 'none'}")
         try:
             fd = kr.open_dir(where)
             try:
@@ -425,38 +428,42 @@ def list_all(person: str) -> None:
                        *["  " + ln for ln in hc.show_found(found, 10)])
         except (Refuse, OSError):
             pass
-    kr.say(f"  {kc.MEMORY} (the shared team memory)    place: {km.team_path(person, kc.MEMORY)}")
-    kr.say(*kap_update.status_lines())
-    have = kap_tools.installed()
-    kr.say("AI tools in the box: " + (", ".join(f"{t} {v}" for t, v in sorted(have.items())) or "none")
-           + "  (hubchat update-tools for newer ones)")
-    kr.say(f"Box {kc.box_user(box)}:")
-    tok = f"{kc.SECRET}/{person}/claude-oauth-token"
-    if os.path.exists(tok):
-        end = time.strftime("%Y-%m-%d", time.localtime(os.stat(tok).st_mtime + 365 * 86400))
-        kr.say(f"    Claude Code sign-in: a setup-token, ends about {end}")
+    if not verbose:
+        kr.say(*kap_update.status_lines()[1:])   # only what needs a look: updates off or waiting
     else:
-        kr.say("    Claude Code sign-in: none")
-    home = kc.box_home(box)
-    for tool, p in (("Codex", "state/codex/auth.json"), ("Cursor", ".cursor/auth.json")):
-        kr.say(f"    {tool} sign-in: {'yes' if os.path.exists(f'{home}/{p}') else 'none'}")
-    try:
-        key = open(f"{home}/.ssh/id_ed25519.pub").read().split()
-        kr.say("    git SSH key (add it to your git account as an extra key, for private repositories):",
-               f"      {' '.join(key[:3])}")
-    except (OSError, IndexError):
-        pass
-    allow = sorted(kc.parse_allow(kr.read_text(f"{kc.BOXES}/{box}/egress-allow")).items())
-    kr.say("    may reach: " + ", ".join(h + ("" if ports == {443} else ":" + "/".join(map(str, sorted(ports))))
-                                     for h, ports in allow))
+        kr.say(f"  {kc.MEMORY} (the shared team memory)    place: {km.team_path(person, kc.MEMORY)}")
+        kr.say(*kap_update.status_lines())
+        have = kap_tools.installed()
+        kr.say("AI tools in the box: " + (", ".join(f"{t} {v}" for t, v in sorted(have.items())) or "none")
+               + "  (kaptyorka update-tools for newer ones)")
+        kr.say(f"Box {kc.box_user(box)}:")
+        tok = f"{kc.SECRET}/{person}/claude-oauth-token"
+        if os.path.exists(tok):
+            end = time.strftime("%Y-%m-%d", time.localtime(os.stat(tok).st_mtime + 365 * 86400))
+            kr.say(f"    Claude Code sign-in: a setup-token, ends about {end}")
+        else:
+            kr.say("    Claude Code sign-in: none")
+        home = kc.box_home(box)
+        for tool, p in (("Codex", "state/codex/auth.json"), ("Cursor", ".cursor/auth.json")):
+            kr.say(f"    {tool} sign-in: {'yes' if os.path.exists(f'{home}/{p}') else 'none'}")
+        try:
+            key = open(f"{home}/.ssh/id_ed25519.pub").read().split()
+            kr.say("    git SSH key (add it to your git account as an extra key, for private repositories):",
+                   f"      {' '.join(key[:3])}")
+        except (OSError, IndexError):
+            pass
+        allow = sorted(kc.parse_allow(kr.read_text(f"{kc.BOXES}/{box}/egress-allow")).items())
+        kr.say("    may reach: " + ", ".join(h + ("" if ports == {443} else ":" + "/".join(map(str, sorted(ports))))
+                                         for h, ports in allow))
     if kr.read_text(km.PROFILE_EXTRA).strip():
         kr.say(f"WARNING: {km.PROFILE_EXTRA} adds rules to the box's profile (root wrote them). They may open a wall.")
     km.repair_before_start(person, box)
     problems = km.outside_check(person, box)
     kr.say("Self-check: " + ("all walls in place (outside; the inside half runs at every chat start)"
-                             if not problems else "PROBLEMS: team chats will not start"),
+                             if not problems else "PROBLEMS: team chats will not start")
+           + ("  (kaptyorka list -v: details)" if not verbose and not problems else ""),
            *[f"  - {p}" for p in problems],
-           *([f"Next: run  sudo {kc.INSTALLER} repair  and hubchat list again. If a problem stays, send these "
+           *([f"Next: run  sudo {kc.INSTALLER} repair  and kaptyorka list again. If a problem stays, send these "
               "lines to your team admin."] if problems else []))
     kr.say(*kr.agent_forward_warning(person))
 
@@ -465,7 +472,7 @@ def token_rotate(person: str) -> None:
     tok = hc.read_new_token()
     if not tok:
         raise Refuse("no token given; nothing was changed. Run  claude setup-token  in another terminal, "
-                     "then hubchat token-rotate again and paste the token it printed")
+                     "then kaptyorka token-rotate again and paste the token it printed")
     if not kc.TOKEN_RX.fullmatch(tok):
         raise Refuse("that does not look like a token from `claude setup-token`; nothing was changed")
     path = f"{kc.SECRET}/{person}/claude-oauth-token"
@@ -497,18 +504,18 @@ def main(argv) -> int:
         except BlockingIOError:
             raise Refuse("kaptyorka is installing its own update right now: try again in a few minutes")
         cmd, rest = argv[0], argv[1:]
-        opts = {"--name": "", "--yes": False, "--force": False}
+        opts = {"--name": "", "--yes": False, "--force": False, "-v": False}
         pos = []
         while rest:
             a = rest.pop(0)
             if a == "--name" and rest:
                 opts["--name"] = rest.pop(0)
-            elif a in ("--yes", "--force"):
+            elif a in ("--yes", "--force", "-v"):
                 opts[a] = True
             elif a == "--separate":
                 raise Refuse("separate boxes are not in the macOS test version yet: every team folder shares your box")
             elif a.startswith("-"):
-                raise Refuse(f"unknown option {kc.shown(a)}. Usage: {SHORT.get(cmd, 'hubchat help')}")
+                raise Refuse(f"unknown option {kc.shown(a)}. Usage: {SHORT.get(cmd, 'kaptyorka help')}")
             else:
                 pos.append(a)
         if cmd in ("add", "remove") and not pos:
@@ -520,8 +527,10 @@ def main(argv) -> int:
                 add_folder(person, pos[0], opts["--name"], opts["--yes"], opts["--force"])
         elif cmd == "remove" and len(pos) == 1 and not opts["--name"]:
             remove(person, pos[0])
-        elif cmd == "list" and not pos:
-            list_all(person)
+        elif cmd == "list" and not pos and not any(v for k, v in opts.items() if k != "-v"):
+            list_all(person, opts["-v"])
+        elif cmd in ("join", "leave", "page", "repair"):
+            raise Refuse(f"{cmd} runs as you, not through sudo: type  kaptyorka {cmd}")
         elif cmd == "token-rotate" and not pos and not any(opts.values()):
             token_rotate(person)
         elif cmd == "update-tools" and not any(opts.values()):
@@ -529,14 +538,13 @@ def main(argv) -> int:
         elif cmd in SHORT:
             raise Refuse(f"usage: {SHORT[cmd]}")
         else:
-            raise Refuse(f"there is no command {kc.shown(cmd)}. The commands are add, list and remove "
-                         "(hubchat help shows them all)")
+            raise Refuse(f"there is no command {kc.shown(cmd)}. kaptyorka help shows them all")
         return 0
     except BrokenPipeError:
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         return 0
     except Refuse as e:
-        print(kc.term(f"hubchat: {e}"), file=sys.stderr)
+        print(kc.term(f"kaptyorka: {e}"), file=sys.stderr)
         return 2
 
 

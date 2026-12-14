@@ -125,7 +125,7 @@ def preflight(person: str, py: str):
             stop.append(f"{p} ({py}). Install Python 3.12 from python.org (it goes to /Library/Frameworks; this "
                         "installer then makes it writable by root only) and run this again with it, or name one "
                         "with --python")
-    # the folders above root's programs (/usr/local/bin may be the person's: hubchat there is only
+    # the folders above root's programs (/usr/local/bin may be the person's: kaptyorka there is only
     # `sudo -n hubchat-root`, which the sudo rule names by its own path)
     for d in ("/usr/local", "/usr/local/libexec", "/opt"):
         if os.path.isdir(d):
@@ -179,7 +179,8 @@ def install_code(ver: str, py: str) -> None:
     kr.mkdir(kc.LIBEXEC, 0o755)
     for src, name, mode in PROGRAMS:
         kr.write_file(f"{kc.LIBEXEC}/{name}", program_text(src, py), mode)
-    ks.copy(os.path.join(FILES, "hubchat"), "/usr/local/bin/hubchat", 0o755)
+    for b in kc.BOX_BINS:
+        ks.copy(os.path.join(FILES, "kaptyorka"), b, 0o755)
     kr.mkdir(kc.SHIMS, 0o755)
     for tool in ("claude", "opencode", "codex", "cursor-agent", "kimi"):
         kr.write_file(f"{kc.SHIMS}/{tool}", f"#!/bin/sh\n# kaptyorka: {tool} through the launcher (a team folder: the box)\n"
@@ -407,7 +408,7 @@ def tools_step(a, specs: dict) -> list:
         return []
     say("Installing the AI tools into the box (each from its vendor; this takes a few minutes) ...")
     done, failed = kap_tools.install(specs, say)
-    return [f"  {t} is not in the box yet ({kc.shown(e, 160)}); try again later:  hubchat update-tools {t}"
+    return [f"  {t} is not in the box yet ({kc.shown(e, 160)}); try again later:  kaptyorka update-tools {t}"
             for t, e in failed.items()]
 
 
@@ -545,11 +546,11 @@ def install(a) -> int:
         "Next steps:",
         "  1. Open a new terminal (or log out and in). Until then your own programs get",
         "     \"Permission denied\" in team folders.",
-        "  2. Make a folder a team folder:   hubchat add ~/path/to/folder",
-        "     or get a repository as one:    hubchat add <git URL>",
+        "  2. Make a folder a team folder:   kaptyorka add ~/path/to/folder",
+        "     or get a repository as one:    kaptyorka add <git URL>",
         "  3. cd into it and run claude, codex, opencode, cursor-agent or kimi as usual.",
         *([] if v["claude"] else ["  Claude in the box has no token yet: run  claude setup-token  as yourself, then",
-                                  "  hubchat token-rotate  and paste it."]),
+                                  "  kaptyorka token-rotate  and paste it."]),
         *([f"  Delete the token file now: rm {kc.shown(a['--claude-token-file'], 200)}"]
           if a.get("--claude-token-file") else []),
         *(["For private repositories: add the box's own SSH key to your git account (as an extra key):",
@@ -673,7 +674,7 @@ def remove(a) -> int:
         for p in kr.read_text(km.CANARY_STATE).split():
             if km.CANARY_SHARED_RX.fullmatch(p) and kr.canary_ok(p):
                 os.unlink(p)
-        for p in ("/usr/local/bin/hubchat",):
+        for p in kc.BOX_BINS:
             if os.path.lexists(p):
                 os.unlink(p)
         for p in (kc.ETC, kc.OPT, kc.TOOLS_DIR, kc.LIBEXEC, km.RUN, km.RUNBOX, km.LOGS):

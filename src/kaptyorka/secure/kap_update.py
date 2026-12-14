@@ -4,7 +4,7 @@ kaptyorka-update.timer every hour; installed as /usr/local/libexec/kaptyorka/kap
 
   kap_update.py run [--now]   check the hub (at most every CHECK_S; --now: at once), then
                               install a waiting update when no team chat runs
-  kap_update.py status    the lines hubchat list shows
+  kap_update.py status    the lines kaptyorka list shows
 
 A check asks the hub (pinned TLS, the device token: the same as the relay's) for the signed
 manifest of its release. The manifest's signature must be good for the release key pinned at
@@ -38,7 +38,7 @@ else:
     import kapcommon as kc
 
 KEY_FILE = kc.ETC + "/release-key"          # the allowed-signers line of the pinned release key
-STATE_FILE = kc.ETC + "/update.json"        # what hubchat list shows; no secret
+STATE_FILE = kc.ETC + "/update.json"        # what kaptyorka list shows; no secret
 WORK = kc.LIBEXEC + "/update"               # root-only: the verified waiting files, the kept installer
 MAC = sys.platform == "darwin"   # macOS (TEST VERSION): launchd's hourly job instead of the timer
 LOCK = kc.RUN + "/update.lock"
@@ -113,7 +113,7 @@ def installed_version() -> str:
 
 
 def status_lines() -> list:
-    """For hubchat list: the installed version, the last update check and a waiting update."""
+    """For kaptyorka list: the installed version, the last update check and a waiting update."""
     st = load_state()
     when = time.strftime("%Y-%m-%d %H:%M", time.localtime(st["checked"])) if isinstance(st.get("checked"), (int, float)) \
         else "never"
@@ -354,7 +354,7 @@ def chats_running() -> int:
 
 def lock_shared():
     """The update lock, shared, for something that must not run while an update installs (a
-    team chat's whole life, a hubchat command). Its descriptor; None when the lock file cannot
+    team chat's whole life, a kaptyorka command). Its descriptor; None when the lock file cannot
     be made (the updater still sees a chat by its unit); BlockingIOError while an update installs."""
     try:
         os.makedirs(os.path.dirname(LOCK), 0o755, exist_ok=True)

@@ -1266,7 +1266,7 @@ def test_hubchat_waits_for_an_installing_update_and_holds_one_off(monkeypatch, t
     monkeypatch.setattr(hc.kc, "unfinished_install", lambda: "")
     monkeypatch.setattr(hc.kap_update, "LOCK", str(tmp_path / "update.lock"))
     ran = []
-    monkeypatch.setattr(hc, "list_all", lambda person: ran.append(hc.kap_update.lock_exclusive()))
+    monkeypatch.setattr(hc, "list_all", lambda person, *a: ran.append(hc.kap_update.lock_exclusive()))
     held = hc.kap_update.lock_exclusive()
     assert hc.main(["list"]) == 2 and ran == []
     assert "installing its own update" in capsys.readouterr().err
@@ -1285,7 +1285,7 @@ def test_hubchat_and_enter_errors_are_one_safe_line(monkeypatch, capsys):
 
     def refuse(*a, **k):
         raise kc.Refuse("a\x1b]0;x\x07b\nforged line")
-    monkeypatch.setattr(hc, "list_all", refuse)
+    monkeypatch.setattr(hc, "list_all", lambda *a: refuse())
     assert hc.main(["list"]) == 2
     err = capsys.readouterr().err
     assert _terminal_safe(err) and err.count("\n") == 1
@@ -1320,7 +1320,7 @@ def test_hubchat_add_with_no_folder_asks_for_the_current_one(monkeypatch, capsys
     # no terminal (a script, an agent): never a silent move of the folder it happens to be in
     got = _hubchat_here(monkeypatch, "/home/alice/work/webapp", tty=False)
     assert hc.main(["add"]) == 2 and got == []
-    assert "hubchat add ." in capsys.readouterr().err
+    assert "kaptyorka add ." in capsys.readouterr().err
     got = _hubchat_here(monkeypatch, kc.VIEW + "/alice/webapp", tty=True)
     assert hc.main(["add"]) == 2 and got == []
     assert "already a team folder (webapp)" in capsys.readouterr().err
@@ -1340,8 +1340,8 @@ def test_hubchat_remove_with_no_folder_takes_the_team_folder_you_are_in(monkeypa
     assert hc.main(["remove", "webapp"]) == 0 and got == [("remove", "webapp")]
 
 
-def test_hubchat_help_names_repair_and_remove_all():
-    assert f"sudo {kc.INSTALLER} repair" in hc.USAGE and f"sudo {kc.INSTALLER} remove" in hc.USAGE
+def test_help_names_repair_and_leave():
+    assert "kaptyorka repair" in hc.USAGE and "kaptyorka leave" in hc.USAGE
 
 
 def test_wallcheck_fail_prints_one_safe_line_and_the_fixed_next_step(capsys):

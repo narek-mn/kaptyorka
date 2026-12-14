@@ -10,7 +10,7 @@ version it printed inside the unit), checks it and copies it, root-owned and rea
 everyone else, to /opt/kap-tools/<tool>/<version>; /opt/kap-tools/bin/<tool> points there.
 The version of each tool is recorded in /etc/kaptyorka/tools.json (root-owned); the box runs
 exactly that one and never updates it itself (each tool's auto-update is off in its box config).
-A root timer (kaptyorka-tools-update.timer, daily) runs `kap_tools.py auto-update`; `hubchat
+A root timer (kaptyorka-tools-update.timer, daily) runs `kap_tools.py auto-update`; `kaptyorka
 update-tools` (root through the person's sudo rule) is the same thing on request. An update runs
 the same locked vendor installer, keeps only a strictly newer version (by the version the tool
 itself prints; the hub has no say), copies it beside the old one, checks that it starts in the box
@@ -40,7 +40,7 @@ Kimi's forced upgrade (research 19, 3.5; Kimi Code 2.8.1 forced.ts): at every te
 asks api.kimi.com for the lowest version it still accepts; when the box's is lower, it shows an
 upgrade screen that KIMI_CODE_NO_AUTO_UPDATE does not turn off. It cannot update itself in the box
 (/opt/kap-tools is read-only, code.kimi.com is not on the box's list), so the screen says so and
-offers "Skip" after 10 seconds; nothing hangs, but the person must choose (the fix: hubchat
+offers "Skip" after 10 seconds; nothing hangs, but the person must choose (the fix: kaptyorka
 update-tools kimi; docs/secure-mode.md, Kimi). A chat started from the page or a script with -p
 never shows it (only the terminal UI checks). The daily update keeps the box at Kimi's newest version, so the screen shows only between a raise of
 that minimum and the next daily update (or longer while a Kimi chat runs: the switch waits).
@@ -803,7 +803,7 @@ def rollback(tool: str, say=kr.say) -> str:
 
 
 def update(specs, say=kr.say):
-    """What `hubchat update-tools` and the daily timer run, for {tool: version or ""}. A tool with
+    """What `kaptyorka update-tools` and the daily timer run, for {tool: version or ""}. A tool with
     no version named only moves to a strictly newer one (update_one); one with a version named is
     installed as asked, as before. (done, failed); done[tool] is the version now in use."""
     import fcntl
@@ -834,7 +834,7 @@ def update(specs, say=kr.say):
 
 def main(argv) -> int:
     """`kap_tools.py auto-update`: the daily timer's job (root). Every tool in the box is updated
-    like `hubchat update-tools` does; nothing to do before there is a tool or after a stopped install."""
+    like `kaptyorka update-tools` does; nothing to do before there is a tool or after a stopped install."""
     if argv != ["auto-update"] or os.geteuid() != 0:
         print("usage (root): kap_tools.py auto-update", file=sys.stderr)
         return 2

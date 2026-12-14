@@ -29,7 +29,7 @@ For tests only, instead of the link: --hub-ip IP --hub-port N --hub-sha256 HEX
 --device-token-file FILE (a token redeemed some other way); and --tools-from DIR (a prepared
 bin/<tool> folder instead of the vendors' installers). Not in the usage text.
 
-remove: hands every team folder back (made safe, as hubchat remove), stops and deletes every
+remove: hands every team folder back (made safe, as kaptyorka remove), stops and deletes every
 unit, file, user and group it made, the namespace and the launcher lines.
 
 Every outside value is checked against a strict pattern before root uses it. From the hub only
@@ -75,11 +75,11 @@ Install, with the personal invite link your team admin sent you (keep the quotes
 Afterwards, with the copy the installer keeps (nothing is downloaded again):
   sudo /usr/local/libexec/kaptyorka/installer rejoin 'NEW LINK'   a new link from your team admin
   sudo /usr/local/libexec/kaptyorka/installer repair              write every file and unit again
-  hubchat update-tools [claude codex ...]                         newer AI tools in the box
+  kaptyorka update-tools [claude codex ...]                         newer AI tools in the box
   sudo /usr/local/libexec/kaptyorka/installer remove [--delete-box-home] [--yes]
                                                                   remove it all (team folders back first)
 kaptyorka then updates itself from the hub: only to a newer release signed with the release key
-this installer pins, and only when no team chat runs (hubchat list shows the last check)."""
+this installer pins, and only when no team chat runs (kaptyorka list shows the last check)."""
 HERE = os.path.dirname(os.path.abspath(__file__))
 INSTALLER_FILE = ""   # set by the installer file's __main__: its own path (kap_installer.MAIN)
 FILES = os.path.join(HERE, "files")
@@ -200,7 +200,8 @@ def install_code(ver: str) -> None:
     kr.mkdir(kc.LIBEXEC, 0o755)
     for src, name, mode in PROGRAMS:
         copy(os.path.join(HERE, src), f"{kc.LIBEXEC}/{name}", mode)
-    copy(os.path.join(FILES, "hubchat"), "/usr/local/bin/hubchat", 0o755)
+    for b in kc.BOX_BINS:
+        copy(os.path.join(FILES, "kaptyorka"), b, 0o755)
     # what covers a tool file in a person's view (kaproot.hide_view), and the shims first on her PATH
     kr.write_file(kc.HIDE_FILE, "", 0o444)
     kr.write_file(kc.HIDE_JSON, "{}\n", 0o444)
@@ -551,7 +552,7 @@ def install_person_files(person: str, v: dict) -> None:
 def install_person(person: str, v: dict) -> None:
     install_person_files(person, v)
     kr.ensure_box(person, person, kr.read_text(f"{kc.BOXCONF}/egress-base"))
-    sudoers = (f"# kaptyorka (secure design v2, 4.2): {person} may start team chats and use hubchat. Nothing else.\n"
+    sudoers = (f"# kaptyorka (secure design v2, 4.2): {person} may start team chats and use kaptyorka. Nothing else.\n"
                f"{person} ALL=(root) NOPASSWD: {kc.ENTER}, {kc.HUBCHAT_ROOT}\n")
     tmp = f"/etc/sudoers.d/.kaptyorka-{person}.new"
     kr.write_file(tmp, sudoers, 0o440)
@@ -602,7 +603,7 @@ def tools_step(a, specs: dict) -> list:
     say("Installing the AI tools into the box (each from its vendor; this takes a few minutes) ...")
     done, failed = kap_tools.install(specs, say)
     claude_execute_only()
-    return [f"  {t} is not in the box yet ({kc.shown(e, 160)}); try again later:  hubchat update-tools {t}"
+    return [f"  {t} is not in the box yet ({kc.shown(e, 160)}); try again later:  kaptyorka update-tools {t}"
             for t, e in failed.items()]
 
 
@@ -714,7 +715,7 @@ def install(a) -> int:
     if host:
         raise Refuse(f"this computer cannot reach {host}, where the AI tools come from: it looks offline. "
                      "Connect it and run this again, or install now without them (--tools none) and add them "
-                     "later with  hubchat update-tools " + " ".join(t for t in kap_tools.NAMES if t in specs) + "."
+                     "later with  kaptyorka update-tools " + " ".join(t for t in kap_tools.NAMES if t in specs) + "."
                      + (" The link was not used." if inv else "") + UNCHANGED)
     if inv:
         say(f"Joining the hub at {inv['host']}:{inv['port']} (fingerprint {inv['fp'][:16]}...) as {v['name']} ...")
@@ -728,16 +729,16 @@ def install(a) -> int:
     have = kap_tools.installed()
     say("", f"Done. This computer is {v['name']} on the hub; team chats reach it only through the box.",
         "AI tools in the box: " + (", ".join(f"{t} {have[t]}" for t in sorted(have)) or "none yet"
-                                   + " (add them with  hubchat update-tools claude codex ...)"),
+                                   + " (add them with  kaptyorka update-tools claude codex ...)"),
         *a.get("_later", []),
         "Next steps:",
         "  1. Log out and in once (or restart the computer). Until then your own programs get",
         "     \"Permission denied\" in team folders.",
-        "  2. Make a folder a team folder:   hubchat add ~/path/to/folder",
-        "     or get a repository as one:    hubchat add <git URL>",
+        "  2. Make a folder a team folder:   kaptyorka add ~/path/to/folder",
+        "     or get a repository as one:    kaptyorka add <git URL>",
         "  3. cd into it and run claude, codex, opencode, cursor-agent or kimi as usual.",
         *([] if v["claude"] else ["  Claude in the box has no token yet: run  claude setup-token  as yourself, then",
-                                  "  hubchat token-rotate  and paste it."]),
+                                  "  kaptyorka token-rotate  and paste it."]),
         *([f"  Delete the token file now: rm {kc.shown(a['--claude-token-file'], 200)}"]
           if a.get("--claude-token-file") else []),
         *(["For private repositories: add the box's own SSH key to your git account (as an extra key):",
@@ -807,7 +808,7 @@ def repair(a) -> int:
         missing = [t for t in half.get("tools", []) if t not in kap_tools.installed()]
         say("Repaired: every file and unit is as this installer writes them, and the self-check passed.",
             *([f"The AI tools the install did not get to are not in the box yet: {', '.join(missing)}. Add them with  "
-               f"hubchat update-tools {' '.join(missing)}"] if missing else []))
+               f"kaptyorka update-tools {' '.join(missing)}"] if missing else []))
     return rc
 
 
@@ -888,7 +889,7 @@ def remove(a) -> int:
                 os.unlink(f"{SYSTEMD}/{n}")
         shutil.rmtree(f"{SYSTEMD}/kaptyorka-relay.service.d", ignore_errors=True)
         for p in ("/etc/tmpfiles.d/kaptyorka.conf", "/etc/profile.d/kaptyorka.sh", "/etc/fish/conf.d/kaptyorka.fish",
-                  "/usr/local/bin/hubchat", *kc.CANARY_FILES):
+                  *kc.BOX_BINS, *kc.CANARY_FILES):
             if os.path.lexists(p):
                 os.unlink(p)
         for p in kr.read_text(kc.CANARY_STATE).split():   # ours only: a name in the list, root's file

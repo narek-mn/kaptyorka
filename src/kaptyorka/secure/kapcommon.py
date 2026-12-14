@@ -1,7 +1,7 @@
 """kapcommon: the pure part shared by the root programs of a personal laptop (secure design v2,
 sections 4 and 7): names, paths, the decision "is this a team folder", the box's walls as one
 list, the tool arguments `enter` lets through, git URLs, the forwarder's allow list, and the
-git config that `hubchat remove` keeps.
+git config that `kaptyorka remove` keeps.
 
 Nothing here touches the system: no file writes, no programs, no network. Root actions are in
 kaproot.py. Python standard library only; installed as /usr/local/libexec/kaptyorka/kapcommon.py
@@ -43,10 +43,11 @@ WALLCHECK = LIBEXEC + "/wallcheck"
 BOX_EXEC = LIBEXEC + "/box-exec"
 ENTER = LIBEXEC + "/enter"
 HUBCHAT_ROOT = LIBEXEC + "/hubchat-root"
+BOX_BINS = ("/usr/local/bin/kaptyorka", "/usr/local/bin/hubchat")   # the person's tool; hubchat is its old name
 TTY_FILTER = LIBEXEC + "/tty-filter"
 INSTALLER = LIBEXEC + "/installer"
 # written first and removed last by every install and repair (red team round 5): while it is there, enter,
-# hubchat and the installer (but its repair and remove) refuse to run. It names the person.
+# kaptyorka and the installer (but its repair and remove) refuse to run. It names the person.
 INSTALLING = ETC + "/install-in-progress"
 MEMORY = "_memory"
 
@@ -82,7 +83,7 @@ TOOL_DIRS = (".opencode", ".claude", ".codex", ".cursor", ".kimi-code", ".agents
              ".devcontainer")
 TOOL_FILES = ("opencode.json", "opencode.jsonc", ".mcp.json", ".envrc", ".nvim.lua", ".nvimrc", ".exrc",
               ".dir-locals.el")
-# what a build or a version manager may run: listed by enter, hubchat list and remove, never covered
+# what a build or a version manager may run: listed by enter, kaptyorka list and remove, never covered
 # (a build the person starts herself in her view is her own choice; round 4, finding 1)
 BUILD_FILES = ("Makefile", "makefile", "GNUmakefile", "package.json", ".mise.toml", "mise.toml",
                ".tool-versions", ".nvmrc", ".python-version", ".gitattributes")
@@ -101,7 +102,7 @@ GIT_HIDE_FILES = ("config", "config.worktree", "commondir")
 # redoes it the moment the box makes, renames, removes or rewrites one (inotify): at once at the
 # top and in .git, after a short wait elsewhere. The walk is bounded: a folder deeper than
 # TRAP_DEPTH, more than COVER_BUDGET entries or COVER_MAX covers leave the rest uncovered, and
-# enter and hubchat list say so.
+# enter and kaptyorka list say so.
 COVER_MAX = 256
 COVER_BUDGET = 50000
 WATCH_MAX = 4000               # folders kaptyorka-guard watches per team folder (the rest: every RESYNC)
@@ -695,7 +696,7 @@ def allow_add(text: str, host: str, port: int) -> Tuple[str, bool]:
         return text, False
     if text and not text.endswith("\n"):
         text += "\n"
-    return text + allow_line(host, port) + "  # hubchat add\n", True
+    return text + allow_line(host, port) + "  # kaptyorka add\n", True
 
 
 def allow_remove(text: str, host: str, port: int) -> str:
@@ -786,7 +787,7 @@ def safe_git_config(text: str) -> Tuple[str, List[str]]:
     return ("\n".join(out) + "\n") if out else "", dropped
 
 
-# ---------------------------------------------------------------------------- hubchat add checks (4.9)
+# ---------------------------------------------------------------------------- kaptyorka add checks (4.9)
 
 SECRET_NAMES = re.compile(
     r"\.env(\..+)?|id_(rsa|dsa|ecdsa|ed25519)(_sk)?|.+\.(pem|key|p12|pfx|kdbx|ovpn)|\.npmrc|\.netrc"

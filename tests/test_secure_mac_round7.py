@@ -473,7 +473,7 @@ def test_mac_hubchat_waits_for_an_update_that_installs(monkeypatch, capsys):
     monkeypatch.setattr(mh.kr, "caller_person", lambda: "alice")
     monkeypatch.setattr(mh.kc, "unfinished_install", lambda: "")
     monkeypatch.setattr(mh.kap_update, "lock_shared", lambda: (_ for _ in ()).throw(BlockingIOError()))
-    monkeypatch.setattr(mh, "list_all", lambda p: pytest.fail("ran during an update"))
+    monkeypatch.setattr(mh, "list_all", lambda *a: pytest.fail("ran during an update"))
     assert mh.main(["list"]) == 2 and "installing its own update" in capsys.readouterr().err
 
 

@@ -338,7 +338,7 @@ half0)
   ip route del default 2>/dev/null
   t "I-off no network: an install with AI tools stops at once, before anything changes, with one plain sentence (offline; --tools none; hubchat update-tools later)" \
     "rc 2 within 20 s; cannot reach claude.ai; --tools none; update-tools; nothing of kaptyorka" \
-    're:^rc=0 rc=2 .*kaptyorka-secure-setup: this computer cannot reach claude\.ai, where the AI tools come from: it looks offline\. .*--tools none.*hubchat update-tools claude\. Nothing was changed on this computer\. secs=([0-9]|1[0-9]) left=$' \
+    're:^rc=0 rc=2 .*kaptyorka-secure-setup: this computer cannot reach claude\.ai, where the AI tools come from: it looks offline\. .*--tools none.*kaptyorka update-tools claude\. Nothing was changed on this computer\. secs=([0-9]|1[0-9]) left=$' \
     "s=\$(date +%s); o=\$($HAND --tools claude 2>&1); r=\$?; echo \"rc=\$r \$o secs=\$((\$(date +%s) - s)) left=\$(ls -d /etc/kaptyorka /usr/local/libexec/kaptyorka /etc/sudoers.d/kaptyorka-* 2>/dev/null | tr '\n' ' ')\""
   [ -n "$GW" ] && ip route add $GW
   t "I-off2 the network is back for the rest (the default route again)" "a default route" 're:^rc=0 default ' "ip route show default"
@@ -351,7 +351,7 @@ half0)
   half_refusals I-half2
   t "I-half3 with no sudo rule yet alice cannot reach hubchat-root or enter at all; run as sudo would, both refuse with the same sentence" \
     "sudo refuses; hubchat and enter: the install did not finish" \
-    're:^rc=0 alice-hubchat=[1-9][0-9]* hubchat: the install did not finish: run  sudo /usr/local/libexec/kaptyorka/installer repair .*enter: the install did not finish: run  sudo /usr/local/libexec/kaptyorka/installer repair ' \
+    're:^rc=0 alice-hubchat=[1-9][0-9]* kaptyorka: the install did not finish: run  sudo /usr/local/libexec/kaptyorka/installer repair .*enter: the install did not finish: run  sudo /usr/local/libexec/kaptyorka/installer repair ' \
     "runuser -u alice -- hubchat list >/dev/null 2>&1; echo -n \"alice-hubchat=\$? \"; cd /tmp && env SUDO_UID=\$(id -u alice) SUDO_USER=alice $L/hubchat-root list 2>&1 | tr '\n' ' '; env SUDO_UID=\$(id -u alice) SUDO_USER=alice $L/enter claude 2>&1 | tr '\n' ' '"
   TL=70 t "I-half4 repair (the installer's own copy) finishes the stopped install: self-check passes, the marker is gone, the sudo rule is there" \
     "Repaired; no marker; sudo rule" 're:^rc=0 .*Self-check: all walls in place.*Repaired: every file and unit is as this installer writes them.* nomarker sudo$' \
@@ -441,7 +441,7 @@ half)
   half_refusals I-half5
   t "I-half6 alice's hubchat and a team chat refuse while the marker is there (one sentence: run the installer's repair)" \
     "hubchat: ... did not finish; enter: ... did not finish" \
-    're:^rc=0 hubchat: the install did not finish: run  sudo /usr/local/libexec/kaptyorka/installer repair  to finish it .*enter: the install did not finish: run  sudo /usr/local/libexec/kaptyorka/installer repair ' \
+    're:^rc=0 kaptyorka: the install did not finish: run  sudo /usr/local/libexec/kaptyorka/installer repair  to finish it .*enter: the install did not finish: run  sudo /usr/local/libexec/kaptyorka/installer repair ' \
     "asal 'hubchat list' | tr '\n' ' '; asali 'cd ~/team/proj-a && claude hello' | tr '\n' ' '"
   TL=70 t "I-half7 repair finishes it; the team chat starts in the box again" "Repaired; TOOL=claude USER=kap-alice" \
     're:^rc=0 .*Repaired: every file and unit.* nomarker .*TOOL=claude USER=kap-alice PWD=/srv/team/alice/proj-a' \

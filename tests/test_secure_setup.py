@@ -250,7 +250,7 @@ def test_repair_finishes_a_stopped_first_install_from_the_marker(marked, steps, 
     monkeypatch.setattr(setup, "apply", lambda person, v, rt, a, specs: got.append(person) or 0)
     assert setup.repair({}) == 0
     assert got == ["alice"]
-    assert "not in the box yet: codex. Add them with  hubchat update-tools codex" in capsys.readouterr().out
+    assert "not in the box yet: codex. Add them with  kaptyorka update-tools codex" in capsys.readouterr().out
 
 
 def test_repair_without_the_hubs_values_says_remove_and_install_again(marked, steps, monkeypatch):
@@ -265,7 +265,7 @@ def test_an_offline_computer_is_told_at_once_before_the_link_is_used(marked, ste
     with pytest.raises(setup.Refuse) as e:
         setup.install(args(**{"--tools": "claude,cursor-agent"}))
     msg = str(e.value)
-    assert "cannot reach claude.ai" in msg and "--tools none" in msg and "hubchat update-tools claude cursor-agent" in msg
+    assert "cannot reach claude.ai" in msg and "--tools none" in msg and "kaptyorka update-tools claude cursor-agent" in msg
     assert "The link was not used. Nothing was changed" in msg
     assert steps == []
 
@@ -303,7 +303,7 @@ def test_enter_and_hubchat_refuse_while_the_marker_is_there(monkeypatch, tmp_pat
     assert hc.main(["list"]) == 2
     err = capsys.readouterr().err
     assert err.count("the install did not finish: run  sudo python3 -I kaptyorka-secure-setup.pyz") == 2
-    assert "enter: the install did not finish" in err and "hubchat: the install did not finish" in err
+    assert "enter: the install did not finish" in err and "kaptyorka: the install did not finish" in err
 
 
 def test_every_ai_tool_goes_into_the_box_by_default(monkeypatch):
