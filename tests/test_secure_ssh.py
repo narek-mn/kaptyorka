@@ -27,6 +27,7 @@ PUB = f"ssh-ed25519 {PUB_B64} kaptyorka box"
 
 # ---------------------------------------------------------------------------- server files
 
+@pytest.mark.skipif(sys.platform != "linux", reason="the box SSH host is Linux only (macOS paths differ)")
 def test_sshd_config_denies_everything_but_local_forwarding_to_the_box_loopback():
     text = sh.sshd_config("alice")
     lines = {ln.split(" ", 1)[0]: ln.split(" ", 1)[1] for ln in text.splitlines() if ln and not ln.startswith("#")}
@@ -55,6 +56,7 @@ def test_socket_listens_on_loopback_only_in_the_hosts_namespace():
         sh.socket_text("alice", 22, v6=False)
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="the box SSH host is Linux only (macOS paths differ)")
 def test_service_runs_sshd_as_the_box_with_the_chat_walls(monkeypatch):
     monkeypatch.setattr(sh.os.path, "exists", lambda p: True)
     text = sh.service_text("alice", "alice", "7d")

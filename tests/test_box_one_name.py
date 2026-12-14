@@ -137,6 +137,7 @@ def fake_list(monkeypatch, problems, folders=2):
     return out
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="the box SSH host is Linux only (macOS paths differ)")
 def test_list_is_one_line_per_folder_the_ssh_line_and_one_summary_line(monkeypatch):
     out = fake_list(monkeypatch, [])
     hc.list_all("alice")
