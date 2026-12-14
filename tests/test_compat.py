@@ -299,19 +299,19 @@ def _claude_on(s, name, version):
 
 def test_a_new_claude_version_is_told_once_with_its_machine_count(tmp_path):
     s = Store(tmp_path / "hub.db")
-    _claude_on(s, "alice", "2.1.340")
+    _claude_on(s, "alice", "2.99.0")
     _claude_on(s, "bob", CLAUDE_CODE_TESTED)  # the tested one: nothing
     assert compat.version_news(s, 1000) == []  # just seen: wait for the others
-    _claude_on(s, "carol", "2.1.340")
-    _claude_on(s, "dave", "2.1.340")
+    _claude_on(s, "carol", "2.99.0")
+    _claude_on(s, "dave", "2.99.0")
     told = compat.version_news(s, 1000 + compat.NEWS_WAIT_S)
-    assert told == [f"Claude Code 2.1.340 appeared on 3 machines; kaptyorka is tested with {CLAUDE_CODE_TESTED};"
+    assert told == [f"Claude Code 2.99.0 appeared on 3 machines; kaptyorka is tested with {CLAUDE_CODE_TESTED};"
                     " run the compatibility test (tests/test_claude_compat_slow.py) before relying on push,"
                     " workers and the stuck check there"]
     assert compat.version_news(s, 99999) == []  # once, also after a hub restart (settings row)
-    _claude_on(s, "erin", "2.1.341")
+    _claude_on(s, "erin", "2.99.1")
     assert compat.version_news(s, 99999) == []
-    assert "2.1.341 appeared on 1 machine;" in compat.version_news(s, 99999 + compat.NEWS_WAIT_S)[0]
+    assert "2.99.1 appeared on 1 machine;" in compat.version_news(s, 99999 + compat.NEWS_WAIT_S)[0]
     s.close()
 
 
