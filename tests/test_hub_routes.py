@@ -287,6 +287,11 @@ def test_idle_time_from_heartbeat_to_feed(hub):
     assert idle["proj-d"] is None and 3 * 86400 <= idle["proj-b"] < 3 * 86400 + 60
 
 
+def test_feed_row_has_the_sessions_age_for_the_page(hub):
+    assert heartbeat(hub, "box-2", [{"key": "claude:2", "tool": "claude-code", "project": "proj-b"}]) == 200
+    assert 0 <= feed(hub)["agents"][0]["age_s"] < 60
+
+
 def test_web_send_lands_in_inbox_with_person_name(hub):
     box2_online(hub)
     s, body = http.request("POST", hub.url + "/api/send", "T",

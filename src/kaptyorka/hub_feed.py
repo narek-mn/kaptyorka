@@ -13,6 +13,7 @@ def agent_row(a: Agent, now: float) -> dict:
     return {"name": a.name, "machine": a.machine, "tool": a.tool, "project": a.project,
             "status": a.status, "activity": a.activity, "label": a.label,
             "background": a.background, "title": a.title, "last_seen_s": round(now - a.last_seen),
+            "age_s": None if a.started is None else max(0, round(now - a.started)),  # on the hub that long
             "idle_s": None if a.active is None else max(0, round(now - a.active)),
             # silent that long (stuck.py): "task" a background task, "busy" the session itself
             "stuck": None if ep is None else {"kind": ep["kind"], "s": round(ep["age"])}}

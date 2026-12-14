@@ -1535,6 +1535,8 @@ a.p-main { color: inherit; text-decoration: none; }
   /* a session's short name: the folder part of machine/tool/folder */
   function shortName(name) { var p = (name || "").split("/"); return p.length >= 3 ? p.slice(2).join("/") : name; }
   /* a session that did nothing for over a day: "idle 30 hours", "idle 31 days"; "" otherwise or unknown */
+  /* how long a session has run, short: "5 min", "3 h", "8 d" */
+  function ageText(s) { return s < 3600 ? Math.max(1, Math.round(s / 60)) + " min" : s < 172800 ? Math.round(s / 3600) + " h" : Math.floor(s / 86400) + " d"; }
   var IDLE_S = 86400;
   function idleText(s) {
     if (s == null || s <= IDLE_S) return "";
@@ -1621,6 +1623,9 @@ a.p-main { color: inherit; text-decoration: none; }
                 sub: ms === "waiting" ? String(feed.manager_why || "").replace(/^waiting for its usage limit, resets /, "limit resets ").replace(/^waiting for its usage limit \(reset time unknown\)$/, "limit, reset unknown") : mst.tone === "warn" || mst.tone === "bad" ? mst.why : mst.note || (mgr ? mgr.where || mgr.machine : ""), act: mgr ? mgr.activity || "" : "",
                 to: "manager", tip: "the team's manager session" + (ms === "waiting" ? "\n" + feed.manager_why : "") + (mgr && mgr.status ? "\n" + mgr.status : "")
                   + (feed.manager_load ? "\nload: " + feed.manager_load : "") });
+    /* one person, two live sessions with the same visible name: tell them apart by how long each has run */
+    var sameName = {};
+    agents.forEach(function (a) { var n = (a.person || "") + "\n" + rowName(a, shortName(a.name)); sameName[n] = (sameName[n] || 0) + 1; });
     agents.forEach(function (a) {
       var tip = [a.label || a.title ? a.name : null, a.mine ? null : a.person, a.project, a.tool, a.status,
                  a.activity ? "doing: " + a.activity : null,
@@ -1632,7 +1637,8 @@ a.p-main { color: inherit; text-decoration: none; }
       /* first on the grey line: never cut off. A session still busy or waiting on a task (a
          stuck one too) is not idle, however old its last write: it stays in sight */
       var idle = a.worker || (a.activity && a.activity !== "idle") ? "" : idleText(a.idle_s);
-      list.push({ key: k, name: rowName(a, shortName(a.name)), online: true, idle: idle, kid: a.id, parent: a.parent || "",
+      var dup = sameName[(a.person || "") + "\n" + rowName(a, shortName(a.name))] > 1 && a.age_s != null;
+      list.push({ key: k, name: rowName(a, shortName(a.name)) + (dup ? " \u00b7 " + ageText(a.age_s) : ""), online: true, idle: idle, kid: a.id, parent: a.parent || "",
                   sub: (idle ? idle + " \u00b7 " : "") + (a.left_by ? "left by " + a.left_by + " \u00b7 " : "") + (a.title && !a.label && !hidden(a) ? shortName(a.name) + " \u00b7 " : "") + (a.where || a.machine), to: k, bg: !!a.background, tool: a.tool, act: a.activity || "", stuck: a.stuck || null,
                   who: !a.mine && (isAdmin() || hidden(a)) ? a.person : null, ro: !a.mine && a.writable === false,
                   ctx: [!hidden(a) && !(a.title && !a.label) && a.project !== rowName(a, shortName(a.name)) ? a.project : null, toolName(a.tool)].filter(Boolean).join(" \u00b7 "),

@@ -352,6 +352,12 @@ def test_old_admin_links_open_team(hub):
     assert 'return ["settings", "people"];' in html
 
 
+def test_same_named_sessions_of_one_person_get_an_age_suffix(hub):
+    html = page(hub)
+    assert "sameName[(a.person || \"\") + \"\\n\" + rowName(a, shortName(a.name))] > 1 && a.age_s != null" in html
+    assert 'function ageText(s)' in html and '" min" : s < 172800' in html
+
+
 def test_chat_shows_sending_sent_delivered_and_working(hub):
     """My message shows at once as Sending, then Sent, Delivered once the session has it (the
     message's read flag), or Not sent with Retry and Edit. Under it, while the session is busy

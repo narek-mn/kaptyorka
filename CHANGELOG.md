@@ -5,6 +5,7 @@
 - Personal laptop: `kaptyorka update` looks for a new kaptyorka at once (the timer asks only every 6 hours) and installs it when no team chat runs; `kaptyorka status` is `kaptyorka list`. Linux and macOS.
 - Known limit, Orca's chat view: Orca's `orca agent send` gets the hub message as a command-line argument, so while it runs (well under a second) another local account on the same team machine could read that message's text through `/proc`.
 - Hub page: a message to a tool that only pulls messages shows grey "Waiting — it reads it on its next turn" instead of a red "Not delivered".
+- Hub page: when one person has two live sessions with the same name, each shows how long it has run ("8 d", "11 min") after the name.
 
 ## 0.12.1
 
