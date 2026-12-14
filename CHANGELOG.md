@@ -1,15 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.12.0
 
 - **Short install output.** The personal-laptop installer ends with "kaptyorka is installed." and three copy-paste steps; `kaptyorka join` prints at most six lines (joined, what to restart, `kaptyorka page`); `kaptyorka join -v` shows every step as before. README opens with an Install block for both.
 - **One name on a personal laptop: `kaptyorka`.** The box's tool is now `/usr/local/bin/kaptyorka` (`hubchat` stays as a silent old alias; both go on uninstall), and its help and messages say `kaptyorka`. New: `kaptyorka join LINK`, `leave` (one question), `page` (opens the hub address in the browser) and `repair`; the first three run the installer through your own `sudo`. Linux and macOS.
 - `kaptyorka list` is short: one line per team folder and one self-check line (or each problem); `-v` shows everything as before. What is checked did not change.
 - **One-line install:** `curl -fsSL https://raw.githubusercontent.com/narek-mn/kaptyorka/main/install.sh | bash` asks for the personal link, checks the installer's signature with the release key inside the script, and installs. The README keeps the same steps by hand. `set-key` also writes install.sh's key.
-
-## 0.11.3
-
-- **Orca's chat view gets messages at once.** On Linux kaptyorka hands a message for a Claude session in Orca's chat view to Orca's own `orca agent send`, with the CLI and chat id Orca gives the session; the chat shows it and answers like a typed message. When Orca does not accept it, the message waits on the hub for the session's next turn, as in 0.11.2.
+- **Orca's chat view gets messages at once.** On Linux kaptyorka hands a message for a Claude session in Orca's chat view to Orca's own `orca agent send`, with the CLI and chat id Orca gives the session; the chat shows it and answers like a typed message. When Orca does not accept it, the message waits on the hub for the session's next turn, as in 0.11.2. Known limit: Orca's command takes the message as a command-line argument, so for the moment it runs another account on the same team machine could read that message's text.
 
 ## 0.11.2
 
