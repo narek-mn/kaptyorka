@@ -16,6 +16,22 @@ Every Claude Code, Codex, OpenCode, Cursor and Kimi session on your LAN can see 
 
 ---
 
+## Install
+
+**Your own laptop** (Linux or macOS; team folders run in a locked box):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/narek-mn/kaptyorka/main/install.sh | bash
+cd ~/path/to/project && kaptyorka add
+```
+
+**A team machine:**
+
+```bash
+pipx install kaptyorka
+kaptyorka join LINK
+```
+
 ## Why
 
 Say a change in your robot console ("move robot to selected point") also needs a change in the backend on the GPU server. Today you carry messages between the two agents by hand. With kaptyorka the console agent tells the server agent itself, and they agree the API between them. You give the order once.

@@ -7,7 +7,12 @@ from types import SimpleNamespace
 import pytest
 
 from kaptyorka import cli, http, paths, service
-from kaptyorka.join import main
+from kaptyorka import join as _join
+
+
+def main(*a, **k):   # the long output is what most of these tests read
+    k.setdefault("verbose", True)
+    return _join.main(*a, **k)
 from test_hub_workers import alice, bridge, heartbeat, registered  # noqa: F401 (fixtures)
 from test_join import FakeAdapter
 

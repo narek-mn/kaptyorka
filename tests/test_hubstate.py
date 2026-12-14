@@ -236,8 +236,7 @@ def test_join_without_a_status_line_sets_one_and_leave_removes_it(home, fake_cla
 
 def test_join_wraps_their_status_line_and_leave_puts_it_back(home, hub, fake_claude_cli, capsys):
     from kaptyorka.adapters.claude import ClaudeAdapter
-    from kaptyorka.join import main
-    from test_join import no_service
+    from test_join import main, no_service
 
     theirs = {"type": "command", "command": "python3 ~/.claude/line.py --say 'a b' | head -1", "padding": 2}
     before = {"statusLine": theirs, "model": "x"}

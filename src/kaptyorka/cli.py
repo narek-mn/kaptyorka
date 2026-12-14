@@ -1255,13 +1255,14 @@ def _join(args) -> int:
         paths.save_config(cfg)
         moved = bool(old.get("token")) and (old.get("hub"), old.get("token")) != (hub, token)
         return join.main(hub, token, args.name, only=args.only, secret=secret, person=person,
-                         first=True, moved=moved, pins=[pin] if pin else None, **extra)
+                         first=True, moved=moved, pins=[pin] if pin else None,
+                         verbose=getattr(args, "verbose", False), **extra)
     if not args.hub and not args.token:  # no flags: the previous arguments, saved by the last join
         cfg = paths.load_config()
         if not cfg.get("hub") or not cfg.get("token"):
             print(NOT_JOINED, file=sys.stderr)
             return 1
-        return join.main(cfg["hub"], cfg["token"], cfg.get("machine") or args.name, only=cfg.get("tools"), **extra)
+        return join.main(cfg["hub"], cfg["token"], cfg.get("machine") or args.name, only=cfg.get("tools"), verbose=getattr(args, "verbose", False), **extra)
     if not (args.hub and args.token):
         print("join needs both --hub and --token, or an invite link: kaptyorka join <invite link>", file=sys.stderr)
         return 2
@@ -1271,7 +1272,7 @@ def _join(args) -> int:
         return 2
     if fp:
         extra["pins"] = [fp]
-    return join.main(args.hub, args.token, args.name, only=args.only, **extra)
+    return join.main(args.hub, args.token, args.name, only=args.only, verbose=getattr(args, "verbose", False), **extra)
 
 
 def _fingerprint_arg(value):
@@ -1432,6 +1433,7 @@ def entry() -> None:
     j.add_argument("--token", help="hub token")
     j.add_argument("--fingerprint", help="an https hub certificate's SHA-256 (64 hex digits), as `kaptyorka tls status` prints it")
     j.add_argument("--name", default=_default_name(), help="this machine's name on the team (default: user@host)")
+    j.add_argument("-v", "--verbose", action="store_true", help="show every step it took")
     j.add_argument("--only", action="append", help=hide)
     j.add_argument("--env-stdin", action="store_true", help=hide)
     j.set_defaults(run=_join)

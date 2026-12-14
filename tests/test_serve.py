@@ -526,7 +526,7 @@ def test_join_without_flags_reruns_join_with_saved_arguments(home, monkeypatch):
     monkeypatch.setattr(join, "main", lambda *a, **k: seen.append((a, k)) or 0)
     with pytest.raises(SystemExit) as e:
         run_cli(["join"])
-    assert e.value.code == 0 and seen == [(("http://h:1", "T", "pc"), {"only": ["codex"]})]
+    assert e.value.code == 0 and seen == [(("http://h:1", "T", "pc"), {"only": ["codex"], "verbose": False})]
 
 
 def test_join_with_flags_joins(home, monkeypatch):
@@ -535,7 +535,7 @@ def test_join_with_flags_joins(home, monkeypatch):
     monkeypatch.setattr(join, "main", lambda *a, **k: seen.append((a, k)) or 0)
     with pytest.raises(SystemExit) as e:
         run_cli(["join", "--hub", "h:1", "--token", "T", "--name", "pc", "--only", "cursor"])
-    assert e.value.code == 0 and seen == [(("h:1", "T", "pc"), {"only": ["cursor"]})]
+    assert e.value.code == 0 and seen == [(("h:1", "T", "pc"), {"only": ["cursor"], "verbose": False})]
 
 
 def test_join_hub_without_token_is_an_error(home):

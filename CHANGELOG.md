@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Short install output.** The personal-laptop installer ends with "kaptyorka is installed." and three copy-paste steps; `kaptyorka join` prints at most six lines (joined, what to restart, `kaptyorka page`); `kaptyorka join -v` shows every step as before. README opens with an Install block for both.
 - **One name on a personal laptop: `kaptyorka`.** The box's tool is now `/usr/local/bin/kaptyorka` (`hubchat` stays as a silent old alias; both go on uninstall), and its help and messages say `kaptyorka`. New: `kaptyorka join LINK`, `leave` (one question), `page` (opens the hub address in the browser) and `repair`; the first three run the installer through your own `sudo`. Linux and macOS.
 - `kaptyorka list` is short: one line per team folder and one self-check line (or each problem); `-v` shows everything as before. What is checked did not change.
 - **One-line install:** `curl -fsSL https://raw.githubusercontent.com/narek-mn/kaptyorka/main/install.sh | bash` asks for the personal link, checks the installer's signature with the release key inside the script, and installs. The README keeps the same steps by hand. `set-key` also writes install.sh's key.

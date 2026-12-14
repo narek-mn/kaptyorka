@@ -11,7 +11,7 @@ from kaptyorka.adapters.base import TOOL_NAMES
 
 
 def install_bridge(exe: str, install=None, extra_env: Optional[dict] = None,
-                   restart: bool = False) -> Optional[bool]:
+                   restart: bool = False, verbose: bool = True) -> Optional[bool]:
     """Install and start the bridge service. None after printing why if that failed; else whether
     anything changed (a new or rewritten unit, or one that was not running). restart: the
     config changed (another hub, token or name), so a running bridge is restarted even when its
@@ -25,7 +25,7 @@ def install_bridge(exe: str, install=None, extra_env: Optional[dict] = None,
                                                  env={"PATH": os.environ.get("PATH", ""), **(extra_env or {})}):
             if line.startswith("installed "):  # a unit file path means nothing to a newcomer
                 changed = True
-            else:
+            elif verbose:
                 print(f"bridge: {line}")
     except service.ServiceError as e:
         print(f"bridge service failed: {e}", file=sys.stderr)
@@ -109,7 +109,8 @@ def main(hub: str, token: str, name: str, adapters: Optional[list] = None,
          secret: Optional[str] = None, person: Optional[str] = None, env: Optional[dict] = None,
          first: Optional[bool] = None, moved: Optional[bool] = None,
          local_hub: Optional[Callable[[], Optional[bool]]] = None,
-         stop_hub: Optional[Callable[[], object]] = None, pins: Optional[List[str]] = None) -> int:
+         stop_hub: Optional[Callable[[], object]] = None, pins: Optional[List[str]] = None,
+         verbose: bool = False) -> int:
     """moved: the config named another hub, token or machine name before (the invite flow
     saves the new one before it gets here, so it says so itself). local_hub: this account's
     own hub service from an earlier `kaptyorka start` (service.is_active: None when not
@@ -180,12 +181,12 @@ def main(hub: str, token: str, name: str, adapters: Optional[list] = None,
         ok.append(a)
         if lines:
             changed.append(a)
-        for line in lines:  # the lines already name the tool ("Claude Code: ...")
+        for line in lines if verbose else []:  # the lines already name the tool ("Claude Code: ...")
             print(line if line.startswith(TOOL_NAMES.get(a.tool, "\0")) else f"{a.tool}: {line}")
-    bridge = install_bridge(exe, install, env, restart=moved)
+    bridge = install_bridge(exe, install, env, restart=moved, verbose=verbose)
     if bridge is None:
         rc = 1
-    elif moved and os.environ.get("KAPTYORKA_SKIP_SERVICE") != "1":
+    elif verbose and moved and os.environ.get("KAPTYORKA_SKIP_SERVICE") != "1":
         print(f"bridge: restarted, so it reports to {hub}")
     real = install is service.install and os.environ.get("KAPTYORKA_SKIP_SERVICE") != "1"
     local_hub = local_hub or ((lambda: service.is_active("kaptyorka-hub")) if real
@@ -206,14 +207,20 @@ def main(hub: str, token: str, name: str, adapters: Optional[list] = None,
               else "no supported agent tool found", file=sys.stderr)
         rc = 1
     notes = [a.restart_note for a in changed if a.restart_note]
-    for n in notes:
-        print(f"restart: {n}")
-    if changed or bridge:
-        if not notes and ok:
-            print("done, nothing to restart")
-    elif not rc:
-        print(f"already joined to {hub}; all set")
-    if first:
-        print(f"open your page: {hub}/#t={token}  (keep this link private: it signs you in)")
-        print("open it again any time: kaptyorka page")
+    if verbose:
+        for n in notes:
+            print(f"restart: {n}")
+        if changed or bridge:
+            if not notes and ok:
+                print("done, nothing to restart")
+        elif not rc:
+            print(f"already joined to {hub}; all set")
+        if first:
+            print(f"open your page: {hub}/#t={token}  (keep this link private: it signs you in)")
+            print("open it again any time: kaptyorka page")
+        return rc
+    if not rc:   # short: what was done, then what to copy and paste
+        print(f"joined {hub} as {name}" if changed or bridge or first else f"already joined to {hub}; all set")
+        print("Next:", *[f"  restart: {n}" for n in notes], "  kaptyorka page      (opens your team page)", sep="\n")
+        print("More detail: kaptyorka join -v   Help: kaptyorka --help")
     return rc

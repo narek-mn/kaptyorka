@@ -538,24 +538,16 @@ def install(a) -> int:
     rc = apply(person, v, rt, a, specs, py)
     if rc:
         return rc
-    pub = kr.read_text(f"{kc.box_home(person)}/.ssh/id_ed25519.pub").strip()
-    have = kap_tools.installed()
-    say("", f"Done. This computer is {v['name']} on the hub; team chats reach it only through the box.",
-        "AI tools in the box: " + (", ".join(f"{t} {have[t]}" for t in sorted(have)) or "none yet"),
+    say("", "kaptyorka is installed.",
         *a.get("_later", []),
-        "Next steps:",
-        "  1. Open a new terminal (or log out and in). Until then your own programs get",
-        "     \"Permission denied\" in team folders.",
-        "  2. Make a folder a team folder:   kaptyorka add ~/path/to/folder",
-        "     or get a repository as one:    kaptyorka add <git URL>",
-        "  3. cd into it and run claude, codex, opencode, cursor-agent or kimi as usual.",
-        *([] if v["claude"] else ["  Claude in the box has no token yet: run  claude setup-token  as yourself, then",
-                                  "  kaptyorka token-rotate  and paste it."]),
-        *([f"  Delete the token file now: rm {kc.shown(a['--claude-token-file'], 200)}"]
+        "Next:",
+        "  1. Open a new terminal.",
+        "  2. cd ~/path/to/project && kaptyorka add",
+        "  3. claude      (or codex, opencode, cursor-agent, kimi)",
+        *([] if v["claude"] else ["Claude has no token yet: run  claude setup-token  then  kaptyorka token-rotate"]),
+        *([f"Delete the token file now: rm {kc.shown(a['--claude-token-file'], 200)}"]
           if a.get("--claude-token-file") else []),
-        *(["For private repositories: add the box's own SSH key to your git account (as an extra key):",
-           "  " + pub] if pub else []),
-        f"A copy of this installer stays in {kc.INSTALLER} (rejoin, repair, remove).", *BANNER)
+        "Help: kaptyorka --help", *BANNER)
     return 0
 
 

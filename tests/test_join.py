@@ -3,7 +3,12 @@ import sys
 from pathlib import Path
 
 from kaptyorka import paths
-from kaptyorka.join import main
+from kaptyorka import join as _join
+
+
+def main(*a, **k):   # the long output is what most of these tests read
+    k.setdefault("verbose", True)
+    return _join.main(*a, **k)
 from test_claude import fake_claude_cli  # noqa: F401
 
 EXE = str(Path(sys.argv[0]).resolve())
@@ -46,7 +51,7 @@ def test_join_unreachable_writes_nothing(home, capsys):
 
 def test_join_configures_installed_only(hub, home, capsys):
     on, off, calls = FakeAdapter("on"), FakeAdapter("off", installed=False), []
-    assert main(hub.url + "/", "T", "pc", adapters=[on, off], install=no_service(calls)) == 0
+    assert main(hub.url + "/", "T", "pc", adapters=[on, off], install=no_service(calls), verbose=True) == 0
     assert on.configured == [EXE] and off.configured == []
     assert paths.load_config() == {"hub": hub.url, "token": "T", "machine": "pc"}
     assert calls == [("kaptyorka-bridge", [EXE, "bridge"])]
@@ -83,7 +88,7 @@ def test_join_only_limits_adapters(hub, home):
 def test_join_skip_service_env(hub, home, monkeypatch):
     monkeypatch.setenv("KAPTYORKA_SKIP_SERVICE", "1")
     calls = []
-    assert main(hub.url, "T", "pc", adapters=[FakeAdapter("a")], install=no_service(calls)) == 0
+    assert main(hub.url, "T", "pc", adapters=[FakeAdapter("a")], install=no_service(calls), verbose=True) == 0
     assert calls == []
 
 
@@ -105,7 +110,7 @@ class Raising(FakeAdapter):
 
 def test_join_adapter_failure_continues(hub, home, capsys):
     bad, good, calls = Raising("bad"), FakeAdapter("good"), []
-    assert main(hub.url, "T", "pc", adapters=[bad, good], install=no_service(calls)) == 1
+    assert main(hub.url, "T", "pc", adapters=[bad, good], install=no_service(calls), verbose=True) == 1
     cap = capsys.readouterr()
     assert "bad: failed: boom" in cap.err and good.configured and calls
 
@@ -333,3 +338,12 @@ def test_service_install_keep_running_leaves_a_same_unit_alone(home):
     calls.clear()
     assert service.install("svc", ["/k2", "bridge"], **args)[0].startswith("installed ")
     assert ["systemctl", "--user", "restart", "svc"] in calls
+
+
+def test_join_default_output_is_short_and_has_copy_paste_steps(hub, home, capsys):
+    a = FakeAdapter("claude-code", note="Claude Code: restart")
+    assert _join.main(hub.url, "T", "pc", adapters=[a], install=no_service([]), first=True) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) <= 6 and lines[0] == f"joined {hub.url} as pc"
+    assert "  restart: Claude Code: restart" in lines and "  kaptyorka page      (opens your team page)" in lines
+    assert not any("#t=" in ln for ln in lines)   # the sign-in link only with -v
