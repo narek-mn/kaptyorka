@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.1
+
+- **Personal laptop: all AI tools in the box by default.** The installer's tool question now defaults to all five (Claude Code, Codex, OpenCode, Cursor, Kimi); type a shorter list for fewer.
+
 ## 0.11.0
 
 - `hubchat list` (Linux and Mac) warns when SSH agent forwarding is on for a host in `~/.ssh/config` (or for every host): a machine you connect to, also through Orca, could use your SSH key. It asks `ssh -G` as you, connects nowhere, and prints only the host names.

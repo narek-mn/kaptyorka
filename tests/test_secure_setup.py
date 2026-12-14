@@ -304,3 +304,9 @@ def test_enter_and_hubchat_refuse_while_the_marker_is_there(monkeypatch, tmp_pat
     err = capsys.readouterr().err
     assert err.count("the install did not finish: run  sudo python3 -I kaptyorka-secure-setup.pyz") == 2
     assert "enter: the install did not finish" in err and "hubchat: the install did not finish" in err
+
+
+def test_every_ai_tool_goes_into_the_box_by_default(monkeypatch):
+    monkeypatch.setattr(setup.sys.stdin, "isatty", lambda: False)
+    assert list(setup.choose_tools({}, "root")) == list(setup.kap_tools.NAMES)
+    assert setup.choose_tools({"--tools": "claude"}, "root") == {"claude": ""}

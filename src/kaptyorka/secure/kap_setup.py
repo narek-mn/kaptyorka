@@ -580,11 +580,11 @@ def install_installer() -> None:
 
 
 def choose_tools(a, person: str) -> dict:
-    """Which AI tools go into the box: --tools, or a question, or the ones the person already
-    has (by name only, never run or read). Asked before the link is used."""
+    """Which AI tools go into the box: --tools, or a question; all of them by default. Asked
+    before the link is used."""
     if a.get("--tools"):
         return kap_tools.parse_specs(a["--tools"])
-    have = kap_tools.detect(pwd.getpwnam(person).pw_dir)
+    have = list(kap_tools.NAMES)
     if sys.stdin.isatty():
         got = input("AI tools for the box, installed by each vendor's own installer (claude, codex, opencode, "
                     f"cursor-agent, kimi; 'none' for none) [{','.join(have) or 'none'}]: ").strip()
