@@ -48,6 +48,7 @@ def test_socket_listens_on_loopback_only_in_the_hosts_namespace():
     listens = [ln for ln in text.splitlines() if ln.startswith("Listen")]
     assert listens == ["ListenStream=127.0.0.1:22417", "ListenStream=[::1]:22417"]
     assert "Accept=yes" in text and f"MaxConnections={sh.MAX_CONNECTIONS}" in text
+    assert "\nTriggerLimitIntervalSec=0\n" in text   # a burst must not fail the socket for good
     assert "NetworkNamespacePath" not in text
     assert "[::1]" not in sh.socket_text("alice", 22417, v6=False)
     with pytest.raises(kc.Refuse):
@@ -331,3 +332,50 @@ def test_ssh_sessions_counts_own_sshd(tmp_path):
         (d / "status").write_text(f"Name:\t{comm}Uid:\t{uid}\t{uid}\t{uid}\t{uid}\n")
     (tmp_path / "self").mkdir()
     assert hp.ssh_sessions(str(tmp_path)) == 2
+
+
+@linux_only
+def test_door_spawn_refuses_when_the_path_no_longer_names_the_checked_folder(tmp_path):
+    """Between door_check and the child's chdir the folder can be renamed and another put at its
+    path: the child compares the folder it landed in with the checked descriptor and runs nothing."""
+    checked, other = tmp_path / "checked", tmp_path / "other"
+    checked.mkdir()
+    other.mkdir()
+    exe = tmp_path / "box-exec"
+    exe.write_text("#!/bin/sh\necho RAN\n")
+    exe.chmod(0o755)
+    fd = os.open(checked, os.O_PATH)
+    out = tmp_path / "out"
+    with open(out, "w+b") as o:
+        try:
+            for cwd, want_rc in ((str(other), 126), (str(checked), 0)):
+                o.seek(0)
+                o.truncate()
+                pid = hp.door_spawn("", [], [fd, os.open(os.devnull, os.O_RDONLY), o.fileno(), o.fileno()], {}, cwd,
+                                    exe=str(exe))
+                _, status = os.waitpid(pid, 0)
+                o.seek(0)
+                text = o.read().decode()
+                assert os.waitstatus_to_exitcode(status) == want_rc, text
+                assert ("RAN" in text) == (want_rc == 0)
+                if want_rc:
+                    assert "the folder changed" in text
+        finally:
+            os.close(fd)
+
+
+@linux_only
+def test_drop_config_takes_only_the_block_out_and_leave_runs_it_first(tmp_path, monkeypatch, capsys):
+    """`kaptyorka leave` runs `kap_sshconf.py --drop-config` as the person before the uninstall:
+    the block goes (no root call), the rest of ~/.ssh/config stays."""
+    (tmp_path / ".ssh").mkdir(mode=0o700)
+    (tmp_path / ".ssh" / "config").write_text("Host work\n  User me\n")
+    sc.put_block(str(tmp_path), INFO)
+    monkeypatch.setattr(sc.pwd, "getpwuid", lambda uid: type("P", (), {"pw_dir": str(tmp_path), "pw_name": "alice"})())
+    monkeypatch.setattr(sc, "root", lambda *a, **k: pytest.fail("no root call"))
+    assert sc.main(["--drop-config"]) == 0
+    assert (tmp_path / ".ssh" / "config").read_text() == "Host work\n  User me\n"
+    assert "out of ~/.ssh/config" in capsys.readouterr().out
+    shim = open(os.path.join(os.path.dirname(__file__), "..", "src", "kaptyorka", "secure", "files", "kaptyorka")).read()
+    leave = shim[shim.index("\nleave)"):shim.index("\nupdate)")]
+    assert leave.index("kap_sshconf.py\" --drop-config") < leave.index("installer\" remove")

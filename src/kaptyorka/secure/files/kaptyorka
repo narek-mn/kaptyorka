@@ -17,7 +17,13 @@ leave)
   [ $# -eq 1 ] || { echo "kaptyorka: usage: kaptyorka leave" >&2; exit 2; }
   printf 'Leave the team and remove kaptyorka from this computer? Your team folders go back to you. [y/N] '
   read -r a || a=
-  case "$a" in y|Y|yes|YES) exec sudo "$L/installer" remove ;; *) echo "Nothing changed."; exit 0 ;; esac ;;
+  case "$a" in
+  y|Y|yes|YES)
+    # the SSH host `box` lines in ~/.ssh/config are the person's file: taken out as the person, first
+    [ "$(uname)" = Darwin ] || /usr/bin/python3 -I "$L/kap_sshconf.py" --drop-config || true
+    exec sudo "$L/installer" remove ;;
+  *) echo "Nothing changed."; exit 0 ;;
+  esac ;;
 update)
   [ $# -eq 1 ] || { echo "kaptyorka: usage: kaptyorka update" >&2; exit 2; }
   py=/usr/bin/python3

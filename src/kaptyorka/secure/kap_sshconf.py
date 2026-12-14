@@ -7,6 +7,7 @@ runs as the person, never as root, so root never writes in the person's home.
                            the SSH host on (sudo -n hubchat-root ssh-key, the key on standard
                            input); then a marked `Host box` block at the top of ~/.ssh/config
   kaptyorka ssh --remove   root turns it off (hubchat-root ssh-off); the block goes; the key stays
+  kaptyorka ssh --drop-config   only the block goes (`kaptyorka leave` runs it before the uninstall)
 
 ~/.ssh/config: the block goes first, as ssh takes the first value it finds (a later `Host *` with
 ForwardAgent yes cannot win), and ends with `Host *`, so lines that were at the top of the file
@@ -236,6 +237,10 @@ def main(argv) -> int:
             got = drop_block(home)
             print("SSH host `box` is off" + (" and its lines are out of ~/.ssh/config." if got == "removed" else ".")
                   + f" Your key ~/.ssh/{KEY} was kept.")
+            return 0
+        if argv == ["--drop-config"]:
+            if drop_block(home) == "removed":
+                print("The SSH host `box` lines are out of ~/.ssh/config.")
             return 0
         if argv:
             raise Refuse("usage: kaptyorka ssh [--remove]")

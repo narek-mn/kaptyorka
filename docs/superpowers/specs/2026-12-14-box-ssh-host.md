@@ -19,22 +19,29 @@ anything that comes from the box or the connection.
 started by systemd. The listening socket is on the host's `127.0.0.1` and `::1` only.**
 
 - `kapbox-<box>-ssh.socket`: `ListenStream=127.0.0.1:<port>` and `[::1]:<port>` (the second only
-  when the computer has `::1`), `Accept=yes`, `MaxConnections=16`, no `NetworkNamespacePath=`: it
+  when the computer has `::1`), `Accept=yes`, `MaxConnections=16`, `TriggerLimitIntervalSec=0` (systemd's trigger limit, 200 in 2 s,
+  fails the socket until a restart: any local user could shut the owner out for good), no `NetworkNamespacePath=`: it
   listens in the host's namespace, which the box (own namespace, only `lo`) cannot reach. Port picked
   once from 22100-22999, kept in `/etc/kaptyorka/boxes/<box>/ssh.port`; systemd holds it.
-- `kapbox-<box>-ssh@.service`: the same `kc.box_props()` list as chats and the helper (each `%`
-  written `%%`, a unit file's specifier sign), plus `StandardInput=socket`, `StandardOutput=socket`,
+- `kapbox-<box>-ssh@.service`: the same `kc.box_props()` list as chats and the helper (a `%` is
+  refused in a unit value except in `MemoryMax=`/`MemoryHigh=`/`CPUQuota=`, which systemd does not
+  expand: `75%%` there is invalid, measured), plus `SuccessExitStatus=255` (sshd -i's normal end), `StandardInput=socket`, `StandardOutput=socket`,
   `StandardError=journal`, `Requires=`/`After=` the box's base, forwarder and relay door units,
   `CollectMode=inactive-or-failed`. `ExecStart=/usr/sbin/sshd -i -e -f
   /etc/kaptyorka/boxes/<box>/sshd_config`. Every session and all it starts gets the user, mount view,
   network namespace, slice, system-call filter and `RuntimeMaxSec` of a chat. `-L` targets resolve
   in the box's namespace. sshd as non-root needs no `/run/sshd` (measured in the container test).
   The units are written again at every install and repair, so they carry each release's walls.
-- **`ExecStartPre=+ssh-pre <box>`** (root, outside the walls). Its standard input and output are the
-  connection: it makes them `/dev/null` and stderr first, and reads nothing from them. It is cheap
-  on purpose, since any local user can connect to 127.0.0.1:
+- **`kapbox-<box>-sshpre@<connection>.service`**, a root oneshot running `ssh-pre <box>` outside
+  the walls, that the connection unit `Requires=` and starts `After=`: if it fails, sshd never
+  starts and the connection closes. Not `ExecStartPre=+`: `+` lifts the user and the privileges
+  but still runs in the unit's empty root (`TemporaryFileSystem=/`), with no `/dev/null` and no
+  python (measured). Its standard input is `/dev/null`; it never sees the connection and reads
+  nothing from the box. It is cheap on purpose, since any local user can connect to 127.0.0.1:
   1. **rate limit**: at most 60 connections a minute per box (state in `/run/kaptyorka/ssh/<box>.state`,
-     under a lock); more are refused;
+     under a lock); more are refused. Known limit: the count is per box, not per caller, so
+     another local user can use it up and lock the owner out for that minute (no worse than any
+     local user filling the port; a per-uid count needs `skuid`, later hardening);
   2. **quick look**: the box's namespace and forwarder door exist and the helper unit is active
      (one `systemctl is-active`); if not, `ensure_box_running` and `start_helper`;
   3. **full self-check** (`outside_check` plus one wallcheck in a unit with the box's walls) **at most

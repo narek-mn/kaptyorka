@@ -973,6 +973,7 @@ def door_spawn(token: str, args: List[str], fds: List[int], env: dict, cwd: str,
     if theirs is not None:
         env.update(LISTEN_FDS="1", LISTEN_FDNAMES="claude-token")
     argv = [exe, "claude", *args]
+    want = os.fstat(fds[0])   # the folder door_check passed: the path must still name it after chdir
     with warnings.catch_warnings():   # the helper's threads: the child only makes system calls before exec
         warnings.simplefilter("ignore", DeprecationWarning)
         pid = os.fork()
@@ -986,6 +987,10 @@ def door_spawn(token: str, args: List[str], fds: List[int], env: dict, cwd: str,
             except OSError:
                 pass
             os.chdir(cwd)
+            here = os.stat(".")
+            if (here.st_dev, here.st_ino) != (want.st_dev, want.st_ino):   # renamed or swapped since the check
+                os.write(2, b"claude: the folder changed while claude was starting; nothing ran. Try again.\n")
+                os._exit(126)
             keep = 3
             if theirs is not None:
                 os.dup2(theirs.fileno(), 3)

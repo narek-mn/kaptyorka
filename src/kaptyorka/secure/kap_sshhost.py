@@ -194,6 +194,10 @@ After=kapbox-base@{box}.service
 {listen}BindIPv6Only=ipv6-only
 Accept=yes
 MaxConnections={MAX_CONNECTIONS}
+# systemd's trigger limit (200 in 2 s by default) puts the socket in a failed state until it is
+# restarted: any local user could shut the owner out for good. Off; MaxConnections and ssh-pre's
+# rate limit (a minute) are the limits.
+TriggerLimitIntervalSec=0
 FreeBind=no
 
 [Install]

@@ -1493,6 +1493,10 @@ def drop_box(person: str, box: str, delete_home: bool = True) -> None:
         run(["groupdel", u], check=False)
     except KeyError:
         pass
+    if os.path.lexists(f"{SYSTEMD}/kapbox-{box}-ssh.socket"):
+        # root never writes in the person's home; `kaptyorka leave` took them out already
+        say("If ~/.ssh/config still has the lines from \"# kaptyorka box begin\" to \"# kaptyorka box end\""
+            " (the SSH host box), delete them: the host is gone.")
     for n in (f"kapbox-{box}-ssh.socket", f"kapbox-{box}-ssh@.service", f"kapbox-{box}-sshpre@.service"):
         if os.path.lexists(f"{SYSTEMD}/{n}"):
             os.unlink(f"{SYSTEMD}/{n}")

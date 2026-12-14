@@ -19,8 +19,8 @@ if [ "${1:-}" != "--inner" ]; then
   HERE=$(cd "$(dirname "$0")" && pwd)
   REPO=${REPO:-$(cd "$HERE/../.." && pwd)}
   X() { timeout -k 5 90 docker exec "$C" "$@"; }
-  phase() { # name limit
-    X systemd-run --quiet --pipe --wait --collect --unit="ssh-phase-$1" -p RuntimeMaxSec="$2" -p KillMode=control-group \
+  phase() { # name limit (the unit's; the docker exec around it waits a little longer)
+    timeout -k 5 $(($2 + 30)) docker exec "$C" systemd-run --quiet --pipe --wait --collect --unit="ssh-phase-$1" -p RuntimeMaxSec="$2" -p KillMode=control-group \
       -p TimeoutStopSec=5 -p Environment=HOME=/root /bin/bash /root/slice-ssh.sh --inner "$1"
     local rc=$?; if [ $rc -ne 0 ]; then echo "PHASE $1 rc=$rc (124/137 = TIMEOUT)" >&2
       X bash -c "printf 'PHASE %s\tFAIL\tphase ends rc=0\t(phase unit)\trc=%s (TIMEOUT if 124/137 or unit timeout)\n' '$1' '$rc' >> /root/results.tsv"; fi
@@ -50,7 +50,7 @@ if [ "${1:-}" != "--inner" ]; then
   [ "${1:-}" = "--reuse" ] && X systemd-run --quiet --pipe --wait --collect -p RuntimeMaxSec=85 \
     /usr/bin/python3 -I /root/bundle/kaptyorka/secure/kap_setup.py repair | tail -1
   for p in ${PHASES:-$ALL_PHASES}; do echo "== phase $p"
-    case $p in setup|on) phase "$p" 600;; rate) phase "$p" 360;; *) phase "$p" 240;; esac
+    case $p in setup|on) phase "$p" 600;; rate) phase "$p" 480;; *) phase "$p" 240;; esac
   done
   timeout -k 5 90 docker cp "$C":/root/results.tsv "$HERE/slice-ssh-results.tsv" >/dev/null
   X bash -c 'cut -f2 /root/results.tsv | sort | uniq -c'
@@ -312,11 +312,15 @@ claude)
 
 rate)
   cool 1
-  t "R-1 more than 60 connections in a minute: the rest are refused, and list names why" "some refused; list says" \
+  TL=90 t "R-1 more than 60 connections in a minute: the rest are refused, and list names why" "some refused; list says" \
     're:^rc=0 refused=[1-9][0-9]* .*last refused: .*more than 60 SSH connections in 60 seconds' \
     "n=0; for i in \$(seq 66); do asal '$S box true' >/dev/null 2>&1 || n=\$((n+1)); done; echo -n \"refused=\$n \"; asal 'kaptyorka list' | grep 'SSH host'"
   sleep 62
   t "R-2 a minute later connections work again" "ok" 're:^rc=0 ok$' "asal '$S box echo ok'"
+  # systemd's own trigger limit (200 in 2 s) would fail the socket until a restart: off (TriggerLimitIntervalSec=0)
+  TL=150 t "R-3 a burst of 400 raw connections from another user: the socket stays up and the owner gets in again a minute later" \
+    "active; ok" 're:^rc=0 active ok$' \
+    "P=\$(cat /etc/kaptyorka/boxes/alice/ssh.port); runuser -u bob -- bash -c \"for i in \\\$(seq 400); do (exec 3<>/dev/tcp/127.0.0.1/\$P) 2>/dev/null & done; wait\"; sleep 2; echo -n \"\$(systemctl is-active kapbox-alice-ssh.socket) \"; sleep 62; asal '$S box echo ok'"
   ;;
 
 off)
@@ -334,6 +338,13 @@ off)
     're:^rc=0 listen= units=0 files=0 ssh=255 .*SSH host box: off' \
     "echo -n \"listen=\$(ss -Hltn | grep -c ':22[1-9][0-9][0-9] ')\" | sed 's/=0\$/=/'; echo -n \" units=\$(ls /etc/systemd/system | grep -c kapbox-alice-ssh)\"; echo -n \" files=\$(ls /etc/kaptyorka/boxes/alice | grep -cE 'ssh|authorized')\"; asal '$S -p 22100 kap-alice@127.0.0.1 true' >/dev/null 2>&1; echo -n \" ssh=\$? \"; asal 'kaptyorka list' | grep 'SSH host'"
   t "OFF-22 still nothing on port 22" "empty" 're:^rc=0 22=$' "echo \"22=\$(ss -Hltn 'sport = :22')\""
+  # kaptyorka leave: the block goes as the person, before `sudo installer remove` (sudo stubbed here,
+  # so the box stays for the rows above; the stub records what leave asked root to do)
+  mkdir -p /tmp/fsudo && chmod 777 /tmp/fsudo && printf '#!/bin/sh\necho "$*" > /tmp/fsudo/args\n' > /tmp/fsudo/sudo && chmod 755 /tmp/fsudo/sudo
+  t "OFF-3 kaptyorka leave takes the box block out of ~/.ssh/config as the person, before the uninstall" "out; 0 blocks; then installer remove" \
+    're:^rc=0 .*lines are out of ~/\.ssh/config\..* blocks=0 sudo=.*/installer remove$' \
+    "asal 'kaptyorka ssh' >/dev/null; asal 'echo y | PATH=/tmp/fsudo:\$PATH kaptyorka leave' | tr '\n' ' '; echo -n \" blocks=\$(grep -c '^Host box' /home/alice/.ssh/config)\"; echo \" sudo=\$(cat /tmp/fsudo/args)\""
+  asal 'kaptyorka ssh --remove' >/dev/null 2>&1
   ;;
 esac
 exit 0
