@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.0
 
 - `hubchat list` (Linux and Mac) warns when SSH agent forwarding is on for a host in `~/.ssh/config` (or for every host): a machine you connect to, also through Orca, could use your SSH key. It asks `ssh -G` as you, connects nowhere, and prints only the host names.
 - README: a "Using Orca" note for personal laptops (agents on team machines over SSH, clipboard setting off, no agent forwarding, "full access" default).
