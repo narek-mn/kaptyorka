@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.12.1
+
+- Personal laptop: the "this terminal was opened before kaptyorka was installed" note no longer shows after a fresh login where sudo runs commands under a second sudo process (use_pty, the Ubuntu default); it now looks at the first process above sudo.
+- Personal laptop: `kaptyorka --version` (or `kaptyorka version`) prints the installed version.
+
 ## 0.12.0
 
 - **Short install output.** The personal-laptop installer ends with "kaptyorka is installed." and three copy-paste steps; `kaptyorka join` prints at most six lines (joined, what to restart, `kaptyorka page`); `kaptyorka join -v` shows every step as before. README opens with an Install block for both.

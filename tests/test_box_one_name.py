@@ -172,3 +172,30 @@ def test_install_sh_key_is_the_readme_key_and_the_release_key():
     keys = lambda t: re.findall(r"^KEY='([^'\n]*)'", t, flags=re.M)
     assert keys(sh) == keys(readme) == [rel.RELEASE_KEY]
     assert subprocess.run(["bash", "-n", os.path.join(ROOT, "install.sh")]).returncode == 0
+
+
+@bash_only
+def test_version_reads_the_installed_version_without_sudo(tmp_path):
+    tool, bin_, log, lib = make_tool(tmp_path)
+    assert run(tool, bin_, "--version").returncode == 2
+    (tmp_path / "etc" / "version").write_text("1.2.3\n")
+    for arg in ("--version", "version"):
+        r = run(tool, bin_, arg)
+        assert r.returncode == 0 and r.stdout == "kaptyorka 1.2.3\n"
+    assert calls(log) == []
+
+
+def test_the_old_login_note_looks_past_both_sudo_processes(monkeypatch):
+    """sudo with use_pty runs the command under a second sudo: the shell is above both."""
+    from kaptyorka.secure import kaproot as kr
+    import grp, pwd
+    procs = {30: {"Name": "sudo", "PPid": "20", "Uid": "0 0 0 0", "Groups": "0"},
+             20: {"Name": "sudo", "PPid": "10", "Uid": "1000 0 0 0", "Groups": "0"},
+             10: {"Name": "bash", "PPid": "1", "Uid": "1000 1000 1000 1000", "Groups": "1000 983"}}
+    monkeypatch.setattr(kr.os, "getppid", lambda: 30)
+    monkeypatch.setattr(kr, "_proc_status", lambda pid: procs.get(pid, {}))
+    monkeypatch.setattr(grp, "getgrnam", lambda g: type("G", (), {"gr_gid": 983})())
+    monkeypatch.setattr(pwd, "getpwnam", lambda p: type("P", (), {"pw_uid": 1000})())
+    assert kr.old_login_hint("alice") == []
+    procs[10]["Groups"] = "1000"  # a terminal from before the install
+    assert kr.old_login_hint("alice")[0].startswith("Note: this terminal was opened before")

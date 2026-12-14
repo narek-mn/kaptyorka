@@ -5,6 +5,10 @@
 L=/usr/local/libexec/kaptyorka
 case "$(uname)" in Darwin) E=/private/etc/kaptyorka; OPEN=open;; *) E=/etc/kaptyorka; OPEN=xdg-open;; esac
 case "$1" in
+--version|version)
+  [ $# -eq 1 ] || { echo "kaptyorka: usage: kaptyorka --version" >&2; exit 2; }
+  v=$(cat "$E/version" 2>/dev/null) || { echo "kaptyorka: not installed on this computer" >&2; exit 2; }
+  echo "kaptyorka $v"; exit 0 ;;
 join)
   [ $# -eq 2 ] || { echo "kaptyorka: usage: kaptyorka join LINK  (the new link from your team admin)" >&2; exit 2; }
   exec sudo "$L/installer" rejoin "$2" ;;

@@ -166,7 +166,13 @@ def old_login_hint(person: str) -> List[str]:
     group, so the person's own ls or editor gets "Permission denied" in team folders. Only a hint:
     nothing is decided from it."""
     try:
-        shell = _proc_status(int(_proc_status(os.getppid()).get("PPid", "0")))
+        # the first process above sudo: sudo with use_pty runs the command under a second sudo
+        shell, pid = {}, os.getppid()
+        for _ in range(4):
+            shell = _proc_status(pid)
+            if shell.get("Name") != "sudo":
+                break
+            pid, shell = int(shell.get("PPid", "0")), {}
         gid = grp.getgrnam(kc.share_group(person)).gr_gid
         uid = pwd.getpwnam(person).pw_uid
     except (KeyError, ValueError, Refuse):
