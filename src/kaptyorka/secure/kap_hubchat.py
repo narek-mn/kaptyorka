@@ -46,6 +46,8 @@ USAGE = """kaptyorka: share folders with your team. Team chats run in a separate
   kaptyorka add [folder|git URL]  make a folder a team folder (no folder: the one you are in)
   kaptyorka remove [folder]       make a team folder personal again
   kaptyorka list [-v]             your team folders and the self-check (-v: every detail)
+  kaptyorka status                same as list
+  kaptyorka update                look for a new kaptyorka now and install it when no team chat runs
   kaptyorka page                  open the team page in your browser
   kaptyorka join LINK             join the team again with a new link from your admin
   kaptyorka leave                 leave the team and remove kaptyorka from this computer

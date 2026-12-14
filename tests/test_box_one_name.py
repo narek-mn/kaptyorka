@@ -199,3 +199,17 @@ def test_the_old_login_note_looks_past_both_sudo_processes(monkeypatch):
     assert kr.old_login_hint("alice") == []
     procs[10]["Groups"] = "1000"  # a terminal from before the install
     assert kr.old_login_hint("alice")[0].startswith("Note: this terminal was opened before")
+
+
+@bash_only
+def test_update_runs_the_updater_now_with_sudo_and_status_is_list(tmp_path):
+    tool, bin_, log, lib = make_tool(tmp_path)
+    assert run(tool, bin_, "update").returncode == 0
+    assert calls(log) == [f"sudo /usr/bin/python3 -I {lib}/kap_update.py run --now"]
+    assert run(tool, bin_, "update", "x").returncode == 2 and len(calls(log)) == 1
+    assert run(tool, bin_, "status", "-v").returncode == 0
+    assert calls(log)[1] == f"sudo -n {lib}/hubchat-root list -v"
+
+
+def test_help_names_update_and_status():
+    assert "kaptyorka update " in hc.USAGE and "kaptyorka status " in hc.USAGE

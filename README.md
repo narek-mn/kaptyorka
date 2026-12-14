@@ -105,6 +105,8 @@ The same `kaptyorka` command on a personal laptop (`/usr/local/bin/kaptyorka`; `
 | `kaptyorka add [folder]` | make a folder a team folder |
 | `kaptyorka remove [folder]` | make a team folder personal again |
 | `kaptyorka list [-v]` | team folders and the self-check; `-v` for details |
+| `kaptyorka status` | same as `list` |
+| `kaptyorka update` | look for a new kaptyorka now (the timer asks every 6 hours); asks for your password |
 | `kaptyorka repair` | write every file again (asks for your password) |
 | `kaptyorka update-tools` | newer AI tools in the box (a daily timer does it too) |
 

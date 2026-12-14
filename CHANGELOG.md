@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Personal laptop: `kaptyorka update` looks for a new kaptyorka at once (the timer asks only every 6 hours) and installs it when no team chat runs; `kaptyorka status` is `kaptyorka list`. Linux and macOS.
+
 ## 0.12.1
 
 - Personal laptop: the "this terminal was opened before kaptyorka was installed" note no longer shows after a fresh login where sudo runs commands under a second sudo process (use_pty, the Ubuntu default); it now looks at the first process above sudo.

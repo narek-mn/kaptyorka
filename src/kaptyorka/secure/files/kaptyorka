@@ -1,7 +1,7 @@
 #!/bin/sh
 # kaptyorka (the person's tool on a personal laptop; /usr/local/bin/hubchat is its old name).
-# add, remove, list, update-tools and token-rotate go to the root program through the sudo rule;
-# join, leave, page and repair run as the person, who types their own password for sudo.
+# add, remove, list (also: status), update-tools and token-rotate go to the root program through the sudo rule;
+# join, leave, update, page and repair run as the person, who types their own password for sudo.
 L=/usr/local/libexec/kaptyorka
 case "$(uname)" in Darwin) E=/private/etc/kaptyorka; OPEN=open;; *) E=/etc/kaptyorka; OPEN=xdg-open;; esac
 case "$1" in
@@ -17,6 +17,13 @@ leave)
   printf 'Leave the team and remove kaptyorka from this computer? Your team folders go back to you. [y/N] '
   read -r a || a=
   case "$a" in y|Y|yes|YES) exec sudo "$L/installer" remove ;; *) echo "Nothing changed."; exit 0 ;; esac ;;
+update)
+  [ $# -eq 1 ] || { echo "kaptyorka: usage: kaptyorka update" >&2; exit 2; }
+  py=/usr/bin/python3
+  if [ "$(uname)" = Darwin ]; then p=$(cat "$E/python" 2>/dev/null); case "$p" in /*) [ -f "$p" ] && py=$p;; esac; fi
+  exec sudo "$py" -I "$L/kap_update.py" run --now ;;
+status)
+  shift; set -- list "$@" ;;
 repair)
   [ $# -eq 1 ] || { echo "kaptyorka: usage: kaptyorka repair" >&2; exit 2; }
   exec sudo "$L/installer" repair ;;
