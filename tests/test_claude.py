@@ -494,3 +494,32 @@ def test_push_to_a_terminal_session_with_other_flags_still_goes_in(home, sock_di
     finally:
         child.kill()
         child.wait()
+
+
+@pytest.mark.skipif(not Path("/proc/self/environ").exists(), reason="needs /proc")
+@pytest.mark.parametrize("answer, delivered", [('{"ok": true, "result": {"status": "accepted"}}', True),
+                                               ('{"ok": false, "error": {"code": "x"}}', False)])
+def test_an_orca_chat_gets_the_message_through_orcas_own_send(home, sock_dir, tmp_path, answer, delivered):
+    """Orca puts its CLI and the chat's id in the session's environment; `orca agent send` hands
+    the message to the chat at once. When Orca does not accept it, it waits for the next turn."""
+    srv = UnixServer(sock_dir / "s.sock")
+    got = tmp_path / "args"
+    cli = tmp_path / "orca"
+    cli.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > {got}\necho '{answer}'\n")
+    cli.chmod(0o755)
+    chat = "06cc6411-15af-4611-8d63-42ab2b158a9c"
+    env = {**os.environ, "ORCA_STRUCTURED_SESSION": "1", "ORCA_CLI_COMMAND": str(cli), "ORCA_AGENT_SESSION_ID": chat}
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "--input-format", "stream-json"], env=env)
+    try:
+        write_session_file(home, pid=child.pid, sock=sock_dir / "s.sock")
+        key = f"claude:sid-{child.pid}"
+        if delivered:
+            ClaudeAdapter(home).deliver(key, "hello\nteam")
+        else:
+            with pytest.raises(DeliveryError, match="pull only"):
+                ClaudeAdapter(home).deliver(key, "hello\nteam")
+        assert got.read_text() == f"agent\nsend\n{chat}\nhello\nteam\n--json\n"
+        assert srv.lines() == []  # never also into the socket
+    finally:
+        child.kill()
+        child.wait()

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.3
+
+- **Orca's chat view gets messages at once.** On Linux kaptyorka hands a message for a Claude session in Orca's chat view to Orca's own `orca agent send`, with the CLI and chat id Orca gives the session; the chat shows it and answers like a typed message. When Orca does not accept it, the message waits on the hub for the session's next turn, as in 0.11.2.
+
 ## 0.11.2
 
 - **Orca's chat view gets its messages.** Orca's chat view runs Claude Code with `--input-format stream-json` and shows only what it sends itself, so a message pushed into such a session was accepted and lost. kaptyorka now leaves those messages on the hub, and the session reads them on its next turn; the sender sees "this tool only pulls messages". Sessions opened in Orca as a terminal are pushed as before.

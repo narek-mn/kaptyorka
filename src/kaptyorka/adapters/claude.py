@@ -697,6 +697,28 @@ class ClaudeAdapter:
         return "--input-format=stream-json" in args or any(
             a == "--input-format" and b == "stream-json" for a, b in zip(args, args[1:]))
 
+    def _orca_send(self, pid: int, text: str) -> bool:
+        """Hand the message to an Orca chat through Orca's own `orca agent send`, with the CLI
+        and chat id Orca puts in the session's environment (Linux /proc, this user's own
+        process). True only when Orca answers that the chat accepted it."""
+        try:
+            env = dict(v.split("=", 1) for v in Path(f"/proc/{pid}/environ").read_bytes()
+                       .decode("utf-8", "replace").split("\0") if "=" in v)
+        except OSError:
+            return False
+        cli, chat = env.get("ORCA_CLI_COMMAND", ""), env.get("ORCA_AGENT_SESSION_ID", "")
+        if (env.get("ORCA_STRUCTURED_SESSION") != "1" or not os.path.isabs(cli)
+                or not os.access(cli, os.X_OK) or not re.fullmatch(r"[0-9a-f-]{36}", chat)):
+            return False
+        try:
+            r = self.run([cli, "agent", "send", chat, text, "--json"], capture_output=True,
+                         text=True, timeout=30)
+            answer = json.loads(r.stdout or "{}")
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            return False
+        return (r.returncode == 0 and isinstance(answer, dict) and answer.get("ok") is True
+                and (answer.get("result") or {}).get("status") == "accepted")
+
     def _is_claude(self, pid: int) -> bool:
         """`ps` names claude for this process (where /proc cannot tell its start time)."""
         try:
@@ -719,6 +741,8 @@ class ClaudeAdapter:
                 raise DeliveryError(f"claude session {key}: no inbox socket (restricted session); "
                                     "it reads the hub on its next turn")
             if self._chat_view(pid):
+                if self._orca_send(pid, text):
+                    return
                 raise DeliveryError(f"claude session {key}: an app's chat view (pull only); "
                                     "it reads the hub on its next turn")
             keys = sorted(self.dir.glob(f"{pid}.*.key"), key=lambda p: p.stat().st_mtime)
