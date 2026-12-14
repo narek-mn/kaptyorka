@@ -676,7 +676,7 @@ main > section { animation: fade-in var(--dur-3) var(--ease-out); }
 .group.mine .att-out { color: inherit; opacity: .85; }
 .att-out { display: inline-flex; align-items: center; gap: 5px; margin-top: var(--s-1); font-size: var(--fs-sm); color: var(--muted); }
 .tick { display: flex; align-items: center; gap: 5px; margin-top: 4px; font-size: var(--fs-sm); color: var(--faint); animation: fade-in var(--dur-2) var(--ease-out); }
-.tick.delivered { color: var(--muted); }
+.tick.delivered, .tick.waiting { color: var(--muted); }
 .tick.failed, .tick.undelivered { color: var(--danger); }
 .tick.late { color: var(--risk); font-weight: var(--fw-medium); }
 .tick .why { min-width: 0; font-weight: var(--fw-regular); color: var(--muted); }
@@ -2486,7 +2486,7 @@ a.p-main { color: inherit; text-decoration: none; }
         o.sent ? el("span", { "class": "att-out" }, [icon("i-clip", 12), el("span", { text: o.sent.file.name })]) : null]), sendMark(o)]));
     });
     /* only my last message, while nothing came after it: Sent, then Delivered once the session has it */
-    if (!act && !outs.length && mineLast) mineLast.body.appendChild(sendMark(lateMark(mineLast.m) || { state: mineLast.m.read ? "delivered" : mineLast.m.failed ? "undelivered" : "sent", err: mineLast.m.failed || "" }));
+    if (!act && !outs.length && mineLast) mineLast.body.appendChild(sendMark(lateMark(mineLast.m) || { state: mineLast.m.read ? "delivered" : mineLast.m.failed ? (mineLast.m.failed === PULL_ONLY ? "waiting" : "undelivered") : "sent", err: mineLast.m.failed || "" }));
     var bg = (entryOf[conv] || {}).bg;
     if (!shown.length && !outs.length) log.appendChild(el("div", { "class": "blank" }, [icon("i-chat", 20), el("span", { text: bg ? BG_EMPTY : emptyText(entryOf[conv]) })]));
     var t = $("notices-toggle");
@@ -2504,9 +2504,11 @@ a.p-main { color: inherit; text-decoration: none; }
     markRead(all);
   }
   /* under my message: where it is, quietly */
+  var PULL_ONLY = "this tool only pulls messages";  /* the hub's failed reason (paths.PUSH_REASONS) */
   var TICKS = { sending: ["Sending\u2026", "On its way to the hub"], sent: ["Sent", "The hub has it; the session has not picked it up yet"],
                 delivered: ["Delivered", "The session has it"], failed: ["Not sent", ""],
                 undelivered: ["Not delivered", "The hub has it, but could not push it to the session; it can still read it"],
+                waiting: ["Waiting \u2014 it reads it on its next turn", "This tool only pulls messages; the hub has it and the session reads it on its next turn"],
                 late: ["No answer yet", "A minute passed and the manager has not answered"] };
   /* my last word to the manager, a minute old, no answer and the manager not working on it:
      say so on the message, with what is wrong with the manager when something is */
