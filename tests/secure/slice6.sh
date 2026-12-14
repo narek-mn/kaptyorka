@@ -327,14 +327,14 @@ s.pop("checked", None); json.dump(s, open(p, "w"))'; }
   serve v$V1
   TL=90 t "U-same the same version, signed: nothing to do" "up to date" "re:^rc=0 version=$V1 installer=$S1 staged=0 result=up to date\$" "check"
   t "U-list hubchat list shows the version and the last check" "kaptyorka 50.0.1; last update check: <time> (up to date)" \
-    're:kaptyorka 50\.0\.1; last update check: 20[0-9-]+ [0-9:]+ \(up to date\)' "runuser -u alice -- hubchat list 2>&1"
+    're:kaptyorka 50\.0\.1; last update check: 20[0-9-]+ [0-9:]+ \(up to date\)' "runuser -u alice -- hubchat list -v 2>&1"
   # a good 50.0.2 while a team chat runs (a unit named as enter names a chat's): it waits, verified
   serve v$V2
   systemd-run --quiet --unit=kapbox-alice-chat-claude-0000beef -p RuntimeMaxSec=200 /bin/sleep 190
   TL=120 t "U-wait a good $V2 while a team chat runs: downloaded, verified, waiting; nothing installed" \
     "waiting; version 50.0.1" "re:^rc=0 version=$V1 installer=$S1 staged=3 result=$V2 is waiting until no team chat runs\$" "check"
   t "U-wait-list hubchat list says it is waiting" "Update 50.0.2 is waiting" \
-    're:Update 50\.0\.2 is waiting: it installs by itself once no team chat runs' "runuser -u alice -- hubchat list 2>&1"
+    're:Update 50\.0\.2 is waiting: it installs by itself once no team chat runs' "runuser -u alice -- hubchat list -v 2>&1"
   TL=90 t "U-wait-enter a team chat's start says it too" "enter: kaptyorka 50.0.2 is downloaded and verified" \
     're:enter: kaptyorka 50\.0\.2 is downloaded and verified; it installs by itself once no team chat runs' \
     "runuser -u alice -- bash -c 'cd ~/team/proj-a && $L/launch git status' 2>&1"
@@ -351,7 +351,7 @@ s.pop("checked", None); json.dump(s, open(p, "w"))'; }
     "re:^rc=0 $(sha v$V1) version=$V2 nomarker\$" \
     "sha256sum $L/update/previous.pyz | cut -c1-12 | tr '\n' ' '; grep '^version=' /etc/kaptyorka/relay.conf | tr '\n' ' '; test -e /etc/kaptyorka/install-in-progress || echo nomarker"
   t "U-good-list hubchat list: the new version, walls in place" "kaptyorka 50.0.2; all walls in place" \
-    're:kaptyorka 50\.0\.2; last update check:.*Self-check: all walls in place' "runuser -u alice -- hubchat list 2>&1"
+    're:kaptyorka 50\.0\.2; last update check:.*Self-check: all walls in place' "runuser -u alice -- hubchat list -v 2>&1"
   serve v$V1
   TL=90 t "U-downgrade the hub offers the older signed $V1 now: refused" "older than 50.0.2: refused" \
     "re:^rc=0 version=$V2 installer=$S2 staged=0 result=refused: the hub offers $V1, older than $V2\$" "check"
@@ -362,7 +362,7 @@ s.pop("checked", None); json.dump(s, open(p, "w"))'; }
   TL=600 t "U-rollback a signed $V3 whose self-check fails: rolled back to $V2" "failed; rolled back to 50.0.2" \
     "re:^rc=0 version=$V2 installer=$S2 staged=0 result=$V3 failed \\(.*\\); rolled back to $V2\$" "fresh; timeout 590 $UPD run --now >/dev/null 2>&1; lap"
   t "U-rollback-2 after the rollback every wall is in place again (50.0.2's own wallcheck)" "all walls in place" \
-    're:kaptyorka 50\.0\.2; .*Self-check: all walls in place' "runuser -u alice -- hubchat list 2>&1"
+    're:kaptyorka 50\.0\.2; .*Self-check: all walls in place' "runuser -u alice -- hubchat list -v 2>&1"
   TL=90 t "U-rollback-3 $V3 is never tried again" "failed its self-check here before" \
     "re:^rc=0 version=$V2 installer=$S2 staged=0 result=$V3 failed its self-check here before; waiting for a newer release\$" "check"
   t "U-key the pinned key is still the test key (no installer replaced it)" "unchanged" \

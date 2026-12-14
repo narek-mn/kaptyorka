@@ -79,7 +79,7 @@ Afterwards, with the copy the installer keeps (nothing is downloaded again):
   sudo /usr/local/libexec/kaptyorka/installer remove [--delete-box-home] [--yes]
                                                                   remove it all (team folders back first)
 kaptyorka then updates itself from the hub: only to a newer release signed with the release key
-this installer pins, and only when no team chat runs (kaptyorka list shows the last check)."""
+this installer pins, and only when no team chat runs (kaptyorka list -v shows the last check)."""
 HERE = os.path.dirname(os.path.abspath(__file__))
 INSTALLER_FILE = ""   # set by the installer file's __main__: its own path (kap_installer.MAIN)
 FILES = os.path.join(HERE, "files")

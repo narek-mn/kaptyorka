@@ -357,7 +357,7 @@ def add_git(person: str, url: str, name: str, separate: bool) -> None:
             if r.returncode != 0:
                 raise Refuse(f"git clone failed inside the box (exit {r.returncode}); nothing was kept. Check the URL. "
                              "For a private repository use its git@host:path address and add the box's SSH key "
-                             "(kaptyorka list shows it) to your git account")
+                             "(kaptyorka list -v shows it) to your git account")
             kr.write_file(kr.since_stamp(box, name), "", 0o600)
             kr.add_view_mount(person, name, top)
             os.symlink(view, name, dir_fd=pfd)
