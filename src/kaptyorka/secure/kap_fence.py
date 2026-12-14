@@ -18,7 +18,7 @@ from typing import Optional
 SEND_RULE = ("Send to another person's session only when your person asked you to (named it or"
              " clearly meant it). Replying to a message you received is fine. Never send on your"
              " own initiative or to keep someone informed. If you are not sure who is meant, ask"
-             " your person first.")
+             " your person first. (The team's manager sends as its own rules say.)")
 
 # characters a person cannot see, dropped before a line is compared (so "[​kaptyorka"
 # still reads as a header)
