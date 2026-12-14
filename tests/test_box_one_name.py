@@ -133,14 +133,16 @@ def fake_list(monkeypatch, problems, folders=2):
     monkeypatch.setattr(hc.kap_update, "status_lines", lambda: ["kaptyorka 1.0.0; last update check: never"])
     monkeypatch.setattr(hc.kap_tools, "installed", lambda: {"claude": "2.1.0"})
     monkeypatch.setattr(hc, "warn_all", lambda p: None)
+    monkeypatch.setattr(hc.kap_sshhost, "read_port", lambda box: 0)   # never this computer's own box
     return out
 
 
-def test_list_is_one_line_per_folder_and_one_summary_line(monkeypatch):
+def test_list_is_one_line_per_folder_the_ssh_line_and_one_summary_line(monkeypatch):
     out = fake_list(monkeypatch, [])
     hc.list_all("alice")
-    assert len(out) == 4 and out[1].startswith("  proj-a  2 KB") and out[2].startswith("  proj-b")
-    assert out[3].startswith("Self-check: all walls in place")
+    assert len(out) == 5 and out[1].startswith("  proj-a  2 KB") and out[2].startswith("  proj-b")
+    assert out[3] == "SSH host box: off (kaptyorka ssh turns it on)"   # the SSH host `box`, one line
+    assert out[4].startswith("Self-check: all walls in place")
 
 
 def test_list_shows_each_problem_and_v_shows_the_details(monkeypatch):

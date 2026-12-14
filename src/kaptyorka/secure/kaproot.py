@@ -1417,7 +1417,7 @@ def ensure_box(person: str, box: str, allow_list: str, separate: bool = False) -
     mkdir(root, 0o710, 0, bgid)
     mkdir(home, 0o750, 0, bgid)
     mkdir(home + "/state", 0o750, 0, bgid)
-    for d in kc.STATE_DIRS:
+    for d in kc.STATE_DIRS + kc.APP_DIRS:
         mkdir(f"{home}/{d}", 0o700, buid, bgid)
     for d in ("state/opencode/cfg", "state/opencode/cfg/opencode"):
         mkdir(f"{home}/{d}", 0o700, buid, bgid)
@@ -1469,6 +1469,8 @@ def stop_box_units(box: str) -> None:
     for pat in (f"kapbox-{box}-chat-*", f"kapbox-{box}-clone-*", f"kapbox-{box}-helper.socket",
                 f"kapbox-{box}-helper.service"):
         systemctl("stop", pat, check=False)
+    systemctl("disable", "--now", f"kapbox-{box}-ssh.socket", check=False)   # the SSH host `box` (kap_sshhost)
+    systemctl("stop", f"kapbox-{box}-ssh@*.service", check=False)
     systemctl("disable", "--now", f"kaptyorka-egress@{box}.socket", f"kaptyorka-relay-box@{box}.socket",
               check=False)
     systemctl("stop", f"kaptyorka-egress@{box}.service", check=False)
@@ -1491,6 +1493,9 @@ def drop_box(person: str, box: str, delete_home: bool = True) -> None:
         run(["groupdel", u], check=False)
     except KeyError:
         pass
+    for n in (f"kapbox-{box}-ssh.socket", f"kapbox-{box}-ssh@.service", f"kapbox-{box}-sshpre@.service"):
+        if os.path.lexists(f"{SYSTEMD}/{n}"):
+            os.unlink(f"{SYSTEMD}/{n}")
     shutil.rmtree(f"{kc.BOXES}/{box}", ignore_errors=True)
     if delete_home:
         shutil.rmtree(kc.box_root(box), ignore_errors=True)

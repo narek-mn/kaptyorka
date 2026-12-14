@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Personal laptop, Linux: the box as SSH host `box` for GUI apps.** `kaptyorka ssh` makes a key `~/.ssh/kaptyorka_box` (as you), registers it, and puts a `Host box` block at the top of `~/.ssh/config`; Orca and the Codex app can then open `/srv/team/<you>/<folder>`, and their agents run in the box, on the hub like a terminal chat. Each connection runs its own `sshd` as the box user inside the box's walls, on 127.0.0.1/::1 only; forwarding only to the box's own loopback; no `-R`, agent, X11 or pty. `claude` typed there is started by the box's helper (the token stays out of reach, enter's flag allow list applies). Claude desktop (it would pass your Claude sign-in into the box), VS Code and Cursor are refused with one line. If the computer has no OpenSSH server, it is installed with its own port-22 service kept off. `kaptyorka ssh --remove` undoes it; `kaptyorka list` shows "SSH host box: on/off". macOS: not yet.
 - Personal laptop: `kaptyorka update` looks for a new kaptyorka at once (the timer asks only every 6 hours) and installs it when no team chat runs; `kaptyorka status` is `kaptyorka list`. Linux and macOS.
 - Known limit, Orca's chat view: Orca's `orca agent send` gets the hub message as a command-line argument, so while it runs (well under a second) another local account on the same team machine could read that message's text through `/proc`.
 - Hub page: a message to a tool that only pulls messages shows grey "Waiting — it reads it on its next turn" instead of a red "Not delivered".

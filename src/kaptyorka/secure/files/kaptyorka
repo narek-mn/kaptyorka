@@ -1,7 +1,8 @@
 #!/bin/sh
 # kaptyorka (the person's tool on a personal laptop; /usr/local/bin/hubchat is its old name).
 # add, remove, list (also: status), update-tools and token-rotate go to the root program through the sudo rule;
-# join, leave, update, page and repair run as the person, who types their own password for sudo.
+# join, leave, update, page and repair run as the person, who types their own password for sudo;
+# ssh runs as the person (key, ~/.ssh/config) and asks the root program for the rest.
 L=/usr/local/libexec/kaptyorka
 case "$(uname)" in Darwin) E=/private/etc/kaptyorka; OPEN=open;; *) E=/etc/kaptyorka; OPEN=xdg-open;; esac
 case "$1" in
@@ -24,6 +25,10 @@ update)
   exec sudo "$py" -I "$L/kap_update.py" run --now ;;
 status)
   shift; set -- list "$@" ;;
+ssh)
+  [ "$(uname)" = Darwin ] && { echo "kaptyorka ssh: not on macOS yet" >&2; exit 2; }
+  shift
+  exec /usr/bin/python3 -I "$L/kap_sshconf.py" "$@" ;;
 repair)
   [ $# -eq 1 ] || { echo "kaptyorka: usage: kaptyorka repair" >&2; exit 2; }
   exec sudo "$L/installer" repair ;;

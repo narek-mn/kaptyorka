@@ -109,6 +109,7 @@ The same `kaptyorka` command on a personal laptop (`/usr/local/bin/kaptyorka`; `
 | `kaptyorka update` | look for a new kaptyorka now (the timer asks every 6 hours); asks for your password |
 | `kaptyorka repair` | write every file again (asks for your password) |
 | `kaptyorka update-tools` | newer AI tools in the box (a daily timer does it too) |
+| `kaptyorka ssh [--remove]` | Linux: Orca and the Codex app open team folders over the SSH host `box` (127.0.0.1 only; their agents run in the box). Claude desktop, VS Code and Cursor are refused |
 
 Sign-ins: Claude gets its token during the install (a new one: `kaptyorka token-rotate`); Codex, OpenCode and Cursor show their own sign-in the first time, Kimi with `/login`.
 

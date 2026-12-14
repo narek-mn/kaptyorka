@@ -16,6 +16,10 @@ to the hub; a folder becomes a team folder only by being moved here by the perso
   kaptyorka list
       Every team folder, its shortcut, size, box and running chats; kaptyorka's version, its last
       update check and a waiting update; sign-ins, allow list, self-check, warnings.
+  kaptyorka ssh-key   (from `kaptyorka ssh`, which runs as you)
+      Register the public key on standard input for the SSH host `box` and turn it on.
+  kaptyorka ssh-off   (from `kaptyorka ssh --remove`)
+      Turn the SSH host `box` off and end its connections.
   kaptyorka token-rotate
       Give the box a new Claude token (from `claude setup-token`, pasted or on standard input),
       end the running Claude chats, and say how to end the old token.
@@ -32,9 +36,10 @@ import sys
 import time
 
 if __package__:
-    from . import kap_tools, kap_update, kapcommon as kc, kaproot as kr
+    from . import kap_sshhost, kap_tools, kap_update, kapcommon as kc, kaproot as kr
 else:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import kap_sshhost
     import kap_tools
     import kap_update
     import kapcommon as kc
@@ -54,6 +59,7 @@ USAGE = """kaptyorka: share folders with your team. Team chats run in a separate
   kaptyorka repair                write every file and unit again
   kaptyorka update-tools [tool]   newer AI tools in the box now (a timer does it daily)
   kaptyorka token-rotate          a new Claude token for the box
+  kaptyorka ssh [--remove]        apps (Orca, the Codex app) open team folders over SSH host "box"
 
 Then cd into a team folder and run claude, codex, opencode, cursor-agent or kimi as usual.
 add options: --name NAME (another folder name), --separate (a box of its own), --force (share even
@@ -597,6 +603,8 @@ def list_all(person: str, verbose: bool = False) -> None:
         allow = sorted(kc.parse_allow(kr.read_text(f"{kc.BOXES}/{box}/egress-allow")).items())
         kr.say("    may reach: " + ", ".join(h + ("" if ports == {443} else ":" + "/".join(map(str, sorted(ports))))
                                          for h, ports in allow))
+    if not kc.MAC:
+        kr.say(kap_sshhost.status_line(person))
     problems = kr.outside_check(person, boxes)
     kr.say("Self-check: " + ("all walls in place" if not problems else "PROBLEMS: team chats will not start")
            + ("  (kaptyorka list -v: details)" if not verbose and not problems else ""),
@@ -640,6 +648,22 @@ def token_rotate(person: str) -> None:
     kr.say("The box has a new Claude token; the next Claude chat uses it.",
            f"  {ended} running Claude chat(s) were ended (they held the old token)." if ended else
            "  No Claude chat was running.", *kc.REVOKE_CLAUDE_TOKEN)
+
+
+def ssh_key(person: str) -> None:
+    """`kaptyorka ssh`'s root half: one ssh-ed25519 public line on standard input (made by the
+    person's own process), the SSH host on; the answer for the person's half on one line."""
+    if kc.MAC:
+        raise Refuse("kaptyorka ssh: not on macOS yet")
+    line = sys.stdin.readline(4096)
+    info = kap_sshhost.enable(person, line)
+    print("KAPTYORKA-SSH " + " ".join(f"{k}={info[k]}" for k in ("port", "user", "alias", "known")), flush=True)
+
+
+def ssh_off(person: str) -> None:
+    if kc.MAC:
+        raise Refuse("kaptyorka ssh: not on macOS yet")
+    kap_sshhost.disable(person)
 
 
 def scan_secrets_path(path: str):
@@ -700,7 +724,11 @@ def main(argv) -> int:
             remove(person, pos[0])
         elif cmd == "list" and not pos and not any(v for k, v in opts.items() if k != "-v"):
             list_all(person, opts["-v"])
-        elif cmd in ("join", "leave", "page", "repair"):
+        elif cmd == "ssh-key" and not pos and not any(opts.values()):
+            ssh_key(person)
+        elif cmd == "ssh-off" and not pos and not any(opts.values()):
+            ssh_off(person)
+        elif cmd in ("join", "leave", "page", "repair", "ssh"):
             raise Refuse(f"{cmd} runs as you, not through sudo: type  kaptyorka {cmd}")
         elif cmd == "token-rotate" and not pos and not any(opts.values()):
             token_rotate(person)

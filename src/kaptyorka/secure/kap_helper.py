@@ -42,9 +42,10 @@ from typing import Dict, List, Optional, Tuple
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if __package__:
-    from . import kap_fence as kf, kap_toolwire as tw
+    from . import kap_fence as kf, kap_toolwire as tw, kapcommon as kc
 else:  # in the box: fence.py beside this file (python -I leaves the script's folder off the path)
     sys.path.insert(0, HERE)
+    import kapcommon as kc   # the same name in the box's folder and the source tree
     try:
         import fence as kf
         import toolwire as tw
@@ -54,6 +55,8 @@ else:  # in the box: fence.py beside this file (python -I leaves the script's fo
 VIEW = "/srv/team"
 STATE = "/run/kapbox/chats"            # the box's own runtime folder: chats' records (hooks -> helper)
 RELAY_DIR = "/run/kaptyorka/relay"      # the relay's door for this box, <box>.sock
+CLAUDE_DOOR = "/run/kapbox/claude.sock"  # the helper's door for claude typed in an SSH session (box-bin/claude)
+BOX_EXEC = "/usr/local/libexec/kaptyorka/box-exec"
 # macOS (TEST VERSION): a box process sees the real places, there is no namespace (kap_mac)
 MAC = sys.platform == "darwin" and pwd.getpwuid(os.getuid()).pw_name.startswith("kap-")
 CODEX_SOCK_RX = r"/run/kapbox/codex/\d+/app\.sock"
@@ -509,6 +512,7 @@ class Helper:
         self.asked: Dict[str, Tuple[float, str, str]] = {}  # chat -> (when, state, name) from its tool
         self.service: Optional[subprocess.Popen] = None     # the box's OpenCode V2 service
         self.service_at = -1e9
+        self.door_kids: set = set()     # pids of the claude chats started through the door
 
     # chats
     def _agents(self) -> None:
@@ -785,6 +789,8 @@ class Helper:
                 self.step()
             except Exception as e:  # one bad answer must not end the helper
                 log(f"step failed: {type(e).__name__}: {e}")
+            if self.door_kids or ssh_sessions():   # a claude from the door, an SSH connection: not idle
+                self.last_chat = self.clock()
             if self.clock() - self.last_chat > idle:
                 log("no chat for a while; the helper ends")
                 return
@@ -852,6 +858,280 @@ def take_token(env, keep: Optional[dict] = None) -> str:
             except OSError:
                 pass
     return token
+
+
+# ---------------------------------------------------------------------------- the claude door (SSH sessions)
+#
+# In an SSH session (the box as SSH host `box`) `claude` is box-bin/claude: `helper.py claude ARGS`.
+# It hands this door its arguments, an O_PATH descriptor of its folder and its three stdio
+# descriptors (SCM_RIGHTS); the helper, which holds the box's Claude token, checks them the way
+# enter does (the folder is a team folder, the flags are on enter's allow list, kc.filter_args) and
+# starts box-exec claude with the token on a socket (as systemd's OpenFile= does for enter), the
+# client's descriptors as its stdio. So the token never reaches a box process but the claude
+# program, which is execute-only (token_readable_problem). No root process reads anything here.
+DOOR_MAX = 1 << 20
+DOOR_FDS = 4
+
+
+def ssh_sessions(proc: str = "/proc") -> int:
+    """This box user's sshd processes (each SSH connection's server runs as the box user)."""
+    n, me = 0, str(os.getuid())
+    try:
+        names = os.listdir(proc)
+    except OSError:
+        return 0
+    for d in names:
+        if not d.isdigit():
+            continue
+        try:
+            with open(f"{proc}/{d}/comm") as f:
+                if not f.read(32).startswith("sshd"):
+                    continue
+            with open(f"{proc}/{d}/status") as f:
+                uid = next((ln.split()[1] for ln in f if ln.startswith("Uid:")), "")
+            n += uid == me
+        except (OSError, IndexError):
+            continue
+    return n
+
+
+def door_request(conn: socket.socket) -> Tuple[dict, List[int]]:
+    """The client's one JSON line and its descriptors (exactly DOOR_FDS, else ValueError; every
+    other one received is closed)."""
+    import array
+    fds: List[int] = []
+    data, anc, _, _ = conn.recvmsg(65536, socket.CMSG_SPACE(DOOR_FDS * 4 + 64))
+    for level, kind, raw in anc:
+        if level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS:
+            a = array.array("i")
+            a.frombytes(raw[:len(raw) - len(raw) % a.itemsize])
+            fds += list(a)
+    try:
+        while b"\n" not in data:
+            if len(data) > DOOR_MAX:
+                raise ValueError("the request is too large")
+            got = conn.recv(65536)
+            if not got:
+                raise ValueError("the request ended early")
+            data += got
+        req = json.loads(data.split(b"\n", 1)[0].decode("utf-8"))
+        if not isinstance(req, dict) or not isinstance(req.get("args"), list) \
+                or not all(isinstance(a, str) and "\0" not in a for a in req["args"]):
+            raise ValueError("a bad request")
+        if len(fds) != DOOR_FDS:
+            raise ValueError("a bad request")
+        return req, fds
+    except BaseException:
+        for fd in fds:
+            os.close(fd)
+        raise
+
+
+def door_check(req: dict, cwd_fd: int) -> Tuple[List[str], str]:
+    """(claude's arguments, the folder) for a request, or kc.Refuse with enter's own lines."""
+    try:
+        cwd = os.readlink(f"/proc/self/fd/{cwd_fd}")
+    except OSError:
+        raise kc.Refuse("the current folder is gone")
+    if not team_place(cwd):
+        raise kc.Refuse(f"{kc.shown(cwd)} is not a team folder: cd into /srv/team/<you>/<folder> first")
+    # The helper's unit has a mount namespace of its own (the same walls, another instance), so
+    # claude starts in the folder by its path, which must name the very folder the client is in.
+    try:
+        a, b = os.fstat(cwd_fd), os.stat(cwd)
+    except OSError:
+        raise kc.Refuse(f"{kc.shown(cwd)} is not reachable from the box's helper")
+    if (a.st_dev, a.st_ino) != (b.st_dev, b.st_ino):
+        raise kc.Refuse(f"{kc.shown(cwd)} is not reachable from the box's helper")
+    return kc.filter_args("claude", req["args"]), cwd
+
+
+def door_env(req: dict, env=os.environ) -> dict:
+    out = {k: env[k] for k in ("PATH", "LANG", "HOME", "USER", "LOGNAME", "HTTPS_PROXY", "HTTP_PROXY",
+                               "ALL_PROXY", "NO_PROXY") if k in env}
+    term = req.get("term")
+    if isinstance(term, str) and kc.TERM_RX.fullmatch(term):
+        out["TERM"] = term
+    return out
+
+
+def door_spawn(token: str, args: List[str], fds: List[int], env: dict, cwd: str, exe: str = BOX_EXEC) -> int:
+    """box-exec claude ARGS in a session of its own, the client's stdio, in the client's folder (cwd),
+    the token on descriptor 3 (LISTEN_FDS, as systemd hands box-exec its OpenFile=). Its pid."""
+    import fcntl
+    import termios
+    theirs = None
+    if token:
+        mine, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            mine.sendall(token.encode("ascii", "replace") + b"\n")
+            mine.shutdown(socket.SHUT_WR)
+        finally:
+            mine.close()
+    import warnings
+    env = dict(env)
+    if theirs is not None:
+        env.update(LISTEN_FDS="1", LISTEN_FDNAMES="claude-token")
+    argv = [exe, "claude", *args]
+    with warnings.catch_warnings():   # the helper's threads: the child only makes system calls before exec
+        warnings.simplefilter("ignore", DeprecationWarning)
+        pid = os.fork()
+    if pid == 0:   # the child: only system calls until exec
+        try:
+            os.setsid()
+            for i, fd in enumerate(fds[1:]):
+                os.dup2(fd, i)
+            try:
+                fcntl.ioctl(0, termios.TIOCSCTTY, 0)   # its terminal, when it is free to take
+            except OSError:
+                pass
+            os.chdir(cwd)
+            keep = 3
+            if theirs is not None:
+                os.dup2(theirs.fileno(), 3)
+                env["LISTEN_PID"] = str(os.getpid())
+                keep = 4
+            os.closerange(keep, 65536)
+            os.execve(exe, argv, env)
+        finally:
+            os._exit(127)
+    if theirs is not None:
+        theirs.close()
+    return pid
+
+
+def door_serve_one(conn: socket.socket, helper: "Helper", spawn=door_spawn) -> None:
+    """One client: check, start, then pass its signals on and tell it the exit code. When the
+    client goes away (the SSH connection ended), its claude is ended too."""
+    fds: List[int] = []
+    pid = 0
+    try:
+        req, fds = door_request(conn)
+        try:
+            args, cwd = door_check(req, fds[0])
+            exe = f"{TOOLS_BIN}/claude"
+            if helper.token and token_readable_problem(exe):
+                raise kc.Refuse(f"{token_readable_problem(exe)}, so the box could read its Claude token; "
+                                "not started (run the installer's repair)")
+            pid = spawn(helper.token, args, fds, door_env(req), cwd)
+        except kc.Refuse as e:
+            conn.sendall((json.dumps({"error": str(e)}) + "\n").encode())
+            return
+        finally:
+            for fd in fds:
+                os.close(fd)
+            fds = []
+        helper.door_kids.add(pid)
+        log(f"claude started from an SSH session in {cwd}")
+        conn.settimeout(0.2)
+        while True:
+            done, status = os.waitpid(pid, os.WNOHANG)
+            if done:
+                rc = os.waitstatus_to_exitcode(status)
+                conn.sendall((json.dumps({"exit": rc if rc >= 0 else 128 - rc}) + "\n").encode())
+                pid = 0
+                return
+            try:
+                got = conn.recv(64)
+            except socket.timeout:
+                continue
+            if not got:
+                return   # the client is gone: end its claude (finally)
+            for word in got.decode("ascii", "replace").split():
+                if word.isdigit() and int(word) in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP,
+                                                    signal.SIGQUIT, signal.SIGWINCH):
+                    try:
+                        os.killpg(pid, int(word))
+                    except OSError:
+                        pass
+    except (OSError, ValueError) as e:
+        log(f"claude door: {type(e).__name__}: {e}")
+    finally:
+        for fd in fds:
+            os.close(fd)
+        if pid:
+            for sig in (signal.SIGHUP, signal.SIGKILL):
+                try:
+                    os.killpg(pid, sig)
+                except OSError:
+                    pass
+                time.sleep(0.5 if sig == signal.SIGHUP else 0)
+            try:
+                os.waitpid(pid, 0)
+            except OSError:
+                pass
+        helper.door_kids.discard(pid)
+        conn.close()
+
+
+def door_serve(helper: "Helper", path: str = CLAUDE_DOOR, stop: Optional[threading.Event] = None) -> None:
+    """The door: a socket file only the box user may open (mode 0600), a thread per client."""
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    ls = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    old = os.umask(0o177)
+    try:
+        ls.bind(path)
+    finally:
+        os.umask(old)
+    ls.listen(16)
+    ls.settimeout(1)
+    while not (stop and stop.is_set()):
+        try:
+            conn, _ = ls.accept()
+        except socket.timeout:
+            continue
+        conn.settimeout(10)
+        threading.Thread(target=door_serve_one, args=(conn, helper), daemon=True).start()
+    ls.close()
+
+
+def claude_client(args: List[str], door: str = CLAUDE_DOOR) -> int:
+    """box-bin/claude: hand args, the folder and stdio to the door; pass signals on; exit as
+    claude did."""
+    try:
+        cwd = os.open(".", os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
+    except OSError:
+        print("claude: the current folder is gone", file=sys.stderr)
+        return 2
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.connect(door)
+    except OSError:
+        print("claude: the box's helper is not running. Connect again: each new SSH connection starts it.",
+              file=sys.stderr)
+        return 2
+    import array
+    head = (json.dumps({"args": list(args), "term": os.environ.get("TERM", "")}) + "\n").encode()
+    s.sendmsg([head], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", [cwd, 0, 1, 2]))])
+    os.close(cwd)
+
+    def passon(sig, _frame):
+        try:
+            s.sendall(f"{sig}\n".encode())
+        except OSError:
+            pass
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT, signal.SIGWINCH):
+        signal.signal(sig, passon)
+    buf = b""
+    while b"\n" not in buf:
+        try:
+            got = s.recv(4096)
+        except InterruptedError:
+            continue
+        if not got:
+            return 1
+        buf += got
+    try:
+        ans = json.loads(buf.split(b"\n", 1)[0])
+    except ValueError:
+        return 1
+    if "error" in ans:
+        print(kc.term(f"claude: {ans['error']}"), file=sys.stderr)
+        return 2
+    return int(ans.get("exit", 1)) & 0xFF
 
 
 # ---------------------------------------------------------------------------- the MCP server
@@ -1033,6 +1313,8 @@ def main(argv: List[str]) -> int:
     if argv[:1] == ["mcp"]:
         mcp_serve()
         return 0
+    if argv[:1] == ["claude"]:
+        return claude_client(argv[1:])
     if argv[:1] == ["run"]:
         idle = float(argv[2]) if len(argv) == 3 and argv[1] == "--idle" else IDLE_S
         box = box_name()
@@ -1054,7 +1336,13 @@ def main(argv: List[str]) -> int:
         except (ImportError, OSError) as e:
             log(f"proxy bridge not started: {e}")
         os.makedirs(STATE, mode=0o700, exist_ok=True)
-        Helper(box, relay_socket(box), token=token).loop(idle, stop)
+        helper = Helper(box, relay_socket(box), token=token)
+        if not MAC:
+            try:
+                threading.Thread(target=door_serve, args=(helper,), kwargs={"stop": stop}, daemon=True).start()
+            except OSError as e:
+                log(f"claude door not started: {e}")
+        helper.loop(idle, stop)
         # SIGTERM (the unit's time limit; systemd starts the next helper on the same socket): the
         # connections already open get DRAIN_S to finish; new ones wait in the socket's queue
         end = time.monotonic() + DRAIN_S

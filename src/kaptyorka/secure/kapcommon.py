@@ -110,6 +110,7 @@ HIDE_FILE = LIBEXEC + "/hide-empty"
 HIDE_JSON = LIBEXEC + "/hide-empty.json"
 HIDE_TMPFS = "kaptyorka-hide"
 SHIMS = LIBEXEC + "/shims"     # first on the person's PATH: claude, opencode, codex, cursor-agent, kimi
+BOX_SHIMS = LIBEXEC + "/box-bin"   # first on an SSH session's PATH in the box (kap_sshgate): the tool shims there
 
 # A box's tool sign-ins (red team round 3, finding 2): their current values are given to the
 # relay, which refuses any outgoing text that holds one, raw or encoded.
@@ -390,6 +391,10 @@ OPENCODE_LOCKED_DIRS = ("agent", "agents", "plugin", "plugins", "command", "comm
                         "tool", "tools", "skill", "skills")
 OPENCODE_CFG = "state/opencode/cfg/opencode"
 STATE_DIRS = ("state/claude", "state/codex", "state/opencode", "state/kimi", "state/ssh", ".cursor", ".cache")
+# The app servers' folders an SSH app (the box as SSH host `box`) installs into: writable, made by
+# `kaptyorka ssh`; optional in the walls, so a box without them still starts. Only Orca's: VS Code's,
+# Cursor's and Claude desktop's servers are refused (kap_sshgate) and get no folder.
+APP_DIRS = (".orca-remote",)
 # /sys: ProtectKernelTunables= mounts the real /sys again over a TemporaryFileSystem=/sys
 # (measured, systemd 255), so each of its standard folders gets its own empty tmpfs instead. The
 # box keeps only the CPU list (the C library counts processors from it).
@@ -425,6 +430,7 @@ def box_props(person: str, box: str, runtime_max: str = "7d") -> List[str]:
         f"BindPaths={home}",
         f"ReadOnlyPaths={home}",
         "ReadWritePaths=" + " ".join(f"{home}/{d}" for d in STATE_DIRS),
+        "ReadWritePaths=" + " ".join(f"-{home}/{d}" for d in APP_DIRS),
         f"BindReadOnlyPaths={locked}",
         "ReadOnlyPaths=" + " ".join(f"-{home}/{OPENCODE_CFG}/{d}" for d in OPENCODE_LOCKED_DIRS),
         # the tools' own managed settings, which outrank every user and project file (slice 5):

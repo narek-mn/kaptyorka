@@ -51,11 +51,12 @@ import subprocess
 import sys
 
 if __package__:
-    from . import kap_claude_token, kap_installer, kap_tools, kap_update, kapcommon as kc, kaproot as kr
+    from . import kap_claude_token, kap_installer, kap_sshhost, kap_tools, kap_update, kapcommon as kc, kaproot as kr
 else:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import kap_claude_token
     import kap_installer
+    import kap_sshhost
     import kap_tools
     import kap_update
     import kapcommon as kc
@@ -99,7 +100,12 @@ PROGRAMS = (  # (source in this folder, name in /usr/local/libexec/kaptyorka, mo
     ("kap_release.py", "kap_release.py", 0o644),
     ("kaproot.py", "kaproot.py", 0o644), ("files/launch", "launch", 0o755),
     ("files/kapbox-base", "kapbox-base", 0o755),
+    # the SSH host `box` (kaptyorka ssh): root's half, the per-connection pre-step, the box-side gate,
+    # the person's half (runs as the person)
+    ("kap_sshhost.py", "kap_sshhost.py", 0o644), ("kap_sshhost.py", "ssh-pre", 0o755),
+    ("kap_sshgate.py", "ssh-gate", 0o755), ("kap_sshconf.py", "kap_sshconf.py", 0o644),
 )
+BOX_BIN_TOOLS = ("claude", "codex", "opencode", "cursor-agent", "kimi")
 OUR_UNITS = ("kapbox-base@.service", "kaptyorka-egress@.socket", "kaptyorka-egress@.service",
              "kaptyorka-canary.service", "kaptyorka-relay.service", "kaptyorka-relay-box@.socket",
              "kaptyorka-addrwatch.service", "kaptyorka-guard.service", "kaptyorka-update.service",
@@ -209,11 +215,17 @@ def install_code(ver: str) -> None:
     for tool in ("claude", "opencode", "codex", "cursor-agent", "kimi"):
         kr.write_file(f"{kc.SHIMS}/{tool}", f"#!/bin/sh\n# kaptyorka: {tool} through the launcher (a team folder: the box)\n"
                                             f"exec {kc.LIBEXEC}/launch {tool} \"$@\"\n", 0o755)
+    # the tool shims first on an SSH session's PATH in the box (ssh-gate): claude asks the box helper
+    # (which holds the Claude token and starts it through box-exec), the others run box-exec
+    kr.mkdir(kc.BOX_SHIMS, 0o755)
+    for tool in BOX_BIN_TOOLS:
+        kr.write_file(f"{kc.BOX_SHIMS}/{tool}", box_bin_text(tool), 0o755)
     kr.mkdir(kc.OPT, 0o755)
     for part, files in (("egress", {"kap_egress.py": "egress.py"}), ("box", {"kap_proxybridge.py": "proxybridge.py",
                                                                          "kap_helper.py": "helper.py",
                                                                          "kap_fence.py": "fence.py",
-                                                                         "kap_toolwire.py": "toolwire.py"}),
+                                                                         "kap_toolwire.py": "toolwire.py",
+                                                                         "kapcommon.py": "kapcommon.py"}),
                         ("relay", {os.path.join(RELAY_SRC, "relay.py"): "relay.py"})):
         kr.mkdir(f"{kc.OPT}/{part}", 0o755)
         kr.mkdir(f"{kc.OPT}/{part}/{ver}", 0o755)
@@ -228,6 +240,13 @@ def install_code(ver: str) -> None:
     kr.mkdir(kc.TOOLS_DIR, 0o755)
     kr.mkdir(kc.TOOLS_DIR + "/bin", 0o755)
     install_roots()
+
+
+def box_bin_text(tool: str) -> str:
+    if tool == "claude":
+        return ("#!/bin/sh\n# kaptyorka: claude in an SSH session asks the box helper, which holds the token\n"
+                f"exec /usr/bin/python3 -I {kc.BOXCODE}/helper.py claude \"$@\"\n")
+    return f"#!/bin/sh\n# kaptyorka: {tool} with the box's own settings\nexec {kc.BOX_EXEC} {tool} \"$@\"\n"
 
 
 # The root folders of the relay and the forwarder (their units' RootDirectory=): root-owned and
@@ -552,6 +571,9 @@ def install_person_files(person: str, v: dict) -> None:
 def install_person(person: str, v: dict) -> None:
     install_person_files(person, v)
     kr.ensure_box(person, person, kr.read_text(f"{kc.BOXCONF}/egress-base"))
+    port = kap_sshhost.read_port(person)
+    if port:   # the SSH host's units carry the walls: written again with this release's
+        kap_sshhost.write_units(person, person, port)
     sudoers = (f"# kaptyorka (secure design v2, 4.2): {person} may start team chats and use kaptyorka. Nothing else.\n"
                f"{person} ALL=(root) NOPASSWD: {kc.ENTER}, {kc.HUBCHAT_ROOT}\n")
     tmp = f"/etc/sudoers.d/.kaptyorka-{person}.new"

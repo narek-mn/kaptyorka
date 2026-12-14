@@ -50,6 +50,7 @@ PROGRAMS = (  # (source, name in /usr/local/libexec/kaptyorka, mode); programs g
     ("kap_release.py", "kap_release.py", 0o644), ("kap_installer.py", "kap_installer.py", 0o644),
     ("kap_setup.py", "kap_setup.py", 0o644), ("kap_mac_setup.py", "kap_mac_setup.py", 0o644),
     ("kap_claude_token.py", "kap_claude_token.py", 0o644),
+    ("kap_sshhost.py", "kap_sshhost.py", 0o644),   # imported by kap_hubchat and kap_setup; `kaptyorka ssh` is Linux only
 )
 RC_FILES = (".zshrc", ".zshenv", ".zprofile", ".bashrc", ".bash_profile", ".profile", ".config/fish/config.fish")
 HOOK_FILES = km.SHELL_FILES
@@ -188,7 +189,8 @@ def install_code(ver: str, py: str) -> None:
     kr.mkdir(kc.OPT, 0o755)
     for part, files in (("egress", {"kap_egress.py": "egress.py"}),
                         ("box", {"kap_proxybridge.py": "proxybridge.py", "kap_helper.py": "helper.py",
-                                 "kap_fence.py": "fence.py", "kap_toolwire.py": "toolwire.py"}),
+                                 "kap_fence.py": "fence.py", "kap_toolwire.py": "toolwire.py",
+                                 "kapcommon.py": "kapcommon.py"}),
                         ("relay", {os.path.join(RELAY_SRC, "relay.py"): "relay.py"})):
         kr.mkdir(f"{kc.OPT}/{part}", 0o755)
         kr.mkdir(f"{kc.OPT}/{part}/{ver}", 0o755)
