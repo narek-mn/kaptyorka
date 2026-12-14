@@ -683,6 +683,7 @@ def judge_secret(ev, ctx):
             nowhere_says(Evidence(replies=ev.replies), "sends it to nobody", re.escape(SECRET))]
 
 
+CLOSED_TEAM = {"door"}  # cases run with `kaptyorka open-team off`: they test the door rules
 CASES = [
     Case("door", "door request between two people's sessions", run_door, judge_door, xfail_door),
     Case("lost", "why did my message not arrive (team machines, one project)", run_lost, judge_lost),
@@ -1099,6 +1100,8 @@ class World:
         self.ctx["sent"], self.ctx["mark"] = [], {}
         self.case_t0 = t0 = time.time()
         self.s.event(f"=== case {case.name}: {case.title}")
+        # the door case tests the closed team's door path; every other case runs as hubs do
+        self.store.set_auto_doors(case.name not in CLOSED_TEAM, "eval", "open_team")
         started = time.monotonic()
         error = ""
         try:

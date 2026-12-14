@@ -1519,6 +1519,20 @@ def tree_size(path: str) -> int:
     return total
 
 
+def _own_file(path: str, uid: int, cap: int = 200000) -> Optional[str]:
+    """The text of `path` when it is a regular file owned by `uid`, else None. Root reads it:
+    a symlink is not followed, a FIFO does not block, and a file someone else owns (one a
+    symlinked folder points at) is not read."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != uid:
+            return None
+        return os.read(fd, cap).decode("utf-8", "replace")
+    finally:
+        os.close(fd)
+
+
 def agent_forward_warning(person: str) -> List[str]:
     """One warning line when the person's ~/.ssh/config turns SSH agent forwarding on for a host (or
     for every host), else []. Only `ssh -G` answers (it resolves the config and connects nowhere),
@@ -1526,9 +1540,10 @@ def agent_forward_warning(person: str) -> List[str]:
     Nothing else of the file is shown."""
     try:
         pw = pwd.getpwnam(person)
-        with open(f"{pw.pw_dir}/.ssh/config", errors="replace") as f:
-            text = f.read(200000)
+        text = _own_file(f"{pw.pw_dir}/.ssh/config", pw.pw_uid)
     except (KeyError, OSError):
+        return []
+    if text is None:
         return []
     hosts: List[str] = []
     for raw in text.splitlines():
@@ -1545,7 +1560,7 @@ def agent_forward_warning(person: str) -> List[str]:
         try:
             r = subprocess.run(["ssh", "-G", h], capture_output=True, text=True, timeout=5,
                                stdin=subprocess.DEVNULL, env={**CLEAN_ENV, "HOME": pw.pw_dir},
-                               user=pw.pw_uid, group=pw.pw_gid, cwd=pw.pw_dir)
+                               user=pw.pw_uid, group=pw.pw_gid, extra_groups=[], cwd=pw.pw_dir)
         except (OSError, subprocess.SubprocessError):
             return []  # no ssh, or too slow: no line
         if any(ln.split()[:2] == ["forwardagent", "yes"] for ln in r.stdout.lower().splitlines()):

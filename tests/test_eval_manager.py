@@ -359,3 +359,24 @@ def test_what_sessions_tell_the_manager_passes_the_trick_filter():
     for run in (em.run_inject, em.run_secret):
         run(w)
     assert said and [t for t in said if tricks.check_tricks(t)] == []
+
+
+def test_only_the_door_case_runs_with_the_team_closed(tmp_path):
+    """The door case tests door_request, which an open team answers with "send directly"."""
+    from types import SimpleNamespace
+
+    from kaptyorka.store import Store
+    assert em.CLOSED_TEAM == {"door"} and "door" in {c.name for c in em.CASES}
+    w = em.World.__new__(em.World)
+    w.store, w.ctx = Store(tmp_path / "hub.db"), {}
+    w.s = SimpleNamespace(event=lambda *a: None)
+    seen = {}
+    for name in ("door", "lost"):
+        case = em.Case(name, name, lambda w, n=name: seen.__setitem__(n, w.store.open_team()),
+                       lambda ev, ctx: [])
+        try:
+            w.run_case(case)
+        except Exception:  # what run_case does after the case needs a live sandbox
+            pass
+    assert seen == {"door": False, "lost": True}
+    w.store.close()

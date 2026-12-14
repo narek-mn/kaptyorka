@@ -205,3 +205,89 @@ def test_the_sending_rule_is_told_everywhere(team):
     assert SEND_RULE in brief_text(team, "alice")
     box = {name: doc for name, doc, _ in kap_helper.TOOLS}
     assert SEND_RULE in box["send"] and SEND_RULE in box["who"]
+
+
+def _talk(s, a, b, words):
+    """Real work between two sessions (hub_groups: 4 messages each way over 20 minutes)."""
+    with s.lock:
+        for i in range(8):
+            frm, to = (a, b) if i % 2 == 0 else (b, a)
+            r = s.db.execute("SELECT * FROM agents WHERE key=?", (to,)).fetchone()
+            f = s.db.execute("SELECT * FROM agents WHERE key=?", (frm,)).fetchone()
+            s.db.execute("INSERT INTO messages (sender_key, sender_name, to_key, to_name, machine,"
+                         " tool, project, text, created) VALUES (?,?,?,?,?,?,?,?,?)",
+                         (frm, f["name"], to, r["name"], r["machine"], r["tool"], r["project"],
+                          f"{words} part {i}, a real piece of the work", s.clock() - 1300 + i * 160))
+
+
+def test_open_sweep_member_with_no_role(team):
+    """Open team, proj-a registered and alice with no role in it: she sees bob's session and
+    the team machine's, but no folder, nothing of proj-a's notes, and no conversation between
+    other sessions (bob with the admin, two team machine sessions), in any GET route, read
+    tool, the brief or the groups routes. A team machine hidden from her: nothing of it."""
+    open_up(team)
+    s, url, tok = team.store, team.hub.url, team.tokens["alice"]
+    for who in ("alice", "bob", "admin", "manager"):
+        cwd = f"/w/{who}"
+        assert http.request("POST", url + "/bridge/heartbeat", team.tokens[who], {
+            "machine": "box-1", "folders": {"proj-a": cwd},
+            "sessions": [{"key": team.keys[who], "tool": "codex", "project": "proj-a",
+                          "label": team.labels[who], "cwd": cwd}],
+            "facts": {"host": "box-1", "os_user": who,
+                      "git": {cwd: {"branch": f"br-{who}", "subject": "wip"}}}})[0] == 200
+    jid, code = s.team_machine_add("jet-1", "admin")
+    jtok, _ = s.invite_redeem(code, "jet-1", host="jet-1", os_user="nvidia")
+    for key in ("t-a", "t-a2"):
+        s.seen(key, "jet-1", "claude", "proj-a", principal=s.authenticate(jtok))
+    s.grant_project("proj-a", team.ids["bob"], "write", "admin")
+    s.notes_write(team.keys["bob"], "bob-plan", "bob-note-text", "proj-a")
+    _talk(s, team.keys["bob"], team.keys["admin"], "bob-admin-secret")
+    _talk(s, "t-a", "t-a2", "jet-secret")
+    gids = [g["id"] for g in feed(team, "admin")["groups"]]
+    assert len(gids) == 2
+
+    def reads():
+        out = []
+        for path in ["/api/feed", "/api/machines", "/api/projects", "/api/projects/proj-a/activity",
+                     "/api/knocks", "/api/me/access", "/api/workers", "/api/requests"] \
+                + [f"/api/groups/{g}/messages" for g in gids]:
+            out.append(repr(http.request("GET", url + path, tok)))
+        a, ident_a = client(team, "alice"), me(team, "alice")
+        for tool in ("who", "projects", "workers", "inbox"):
+            out.append(repr(run(call(a, ident_a, tool))))
+        run(call(client(team, "manager"), me(team, "manager"), "send", to=team.names["alice"],
+                 text="x"))  # an unread message: a fresh brief
+        out.append(brief_text(team, "alice"))
+        return "\n".join(out)
+
+    text = reads()
+    assert team.names["bob"] in text and s.agent("t-a").name in text  # open: seen
+    for secret in ("bob-admin-secret", "jet-secret", "bob-note-text", "bob-plan",
+                   "/w/bob", "/w/admin"):
+        assert secret not in text, secret
+    with pytest.raises(RuntimeError):
+        run(call(client(team, "alice"), me(team, "alice"), "notes_read", topic="bob-plan",
+                 project="proj-a"))
+    s.team_machine_set_visible("jet-1", "alice", False, "admin")
+    text = reads()
+    for word in ("jet-1", "jet-secret", session_id("t-a"), session_id("t-a2")):
+        assert word not in text, word
+
+
+def test_a_label_another_person_had_a_minute_ago_is_refused(team):
+    """bob is online as "desk"; the admin's "desk" dropped 60 s ago: not bob's by default."""
+    open_up(team)
+    s = team.store
+    for who in ("bob", "admin"):
+        s.heartbeat("box-1", [{"key": team.keys[who], "tool": "codex", "project": "proj-a",
+                               "label": "desk"}], principal=s.authenticate(team.tokens[who]))
+    with s.lock:
+        s.db.execute("UPDATE agents SET last_seen=? WHERE key=?", (s.clock() - 60, team.keys["admin"]))
+    with pytest.raises(KaptyorkaError) as e:
+        s.send(team.keys["alice"], "desk", "x")
+    assert "more than one person" in str(e.value) and session_id(team.keys["bob"]) in str(e.value)
+    assert s.inbox(team.keys["bob"]) == []
+    assert s.send(team.keys["alice"], session_id(team.keys["bob"]), "by id") == 1
+    with s.lock:  # one person's two sessions under one label: no question
+        s.db.execute("UPDATE agents SET person_id=? WHERE key=?", (team.ids["bob"], team.keys["admin"]))
+    assert s.send(team.keys["alice"], "desk", "y") == 1

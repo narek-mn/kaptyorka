@@ -2151,6 +2151,12 @@ class Store:
             project = row["project"] if row else None
         return bool(project) and person_id is not None and self._role(project, person_id) is not None
 
+    def team_reach(self, key: str, team_person_id: Optional[int], person_id: Optional[int]) -> bool:
+        """Whether person `person_id` reaches the team machine's session `key` by a role in its
+        project (_team_reach), whatever the open team says."""
+        with self.lock:
+            return self._team_reach({"key": key, "person_id": team_person_id}, person_id)
+
     def listed(self, viewer: Optional[int], key: str, person_id: Optional[int]) -> bool:
         """Whether person `viewer` may see the session `key` of `person_id` (see `_listed`)."""
         with self.lock:
@@ -2245,11 +2251,15 @@ class Store:
                 and (not limited or self._listed(viewer, r) or self._answers(sender_key, viewer, r))]
             match = self._named(recent, to, viewer)
         exact = viewer is not None and self._open_team()  # open: one person's session, or ask
-        if match and exact:
-            gone = [r for r in self.db.execute(  # the same name, gone in the last RECENT_S
-                "SELECT * FROM agents WHERE name=? AND last_seen > ? ORDER BY last_seen DESC",
-                (to, now - RECENT_S)).fetchall() if not limited or self._listed(viewer, r)
-                or self._answers(sender_key, viewer, r)]
+        if match and exact and to != session_id(match[0]["key"]):  # an #id is exact
+            # the same name, name as the sender sees it, or label, gone in the last RECENT_S
+            low = to.lower()
+            gone = [r for r in self.db.execute(
+                "SELECT * FROM agents WHERE last_seen > ? ORDER BY last_seen DESC",
+                (now - RECENT_S,)).fetchall()
+                if (r["name"] == to or (r["label"] and r["label"].lower() == low)
+                    or self._shown(r, viewer) == to)
+                and (not limited or self._listed(viewer, r) or self._answers(sender_key, viewer, r))]
             self._one_person(match + gone, to, viewer)
         if not match:
             match = [r for r in self.db.execute(

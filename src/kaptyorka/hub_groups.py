@@ -11,7 +11,7 @@ real hub over 6 days: real collaborations had 6 or more messages each way over 2
 more; noise had at most 3 each way within minutes.
 
 A member sees only links they could already read (_reader): those of their own sessions, and
-those between two team machine sessions they see by project role; never a link between two
+those between two team machine sessions they reach by project role (never by the open team); never a link between two
 other people's sessions, even behind a door. A partner of their own session they may not see
 is an "other sessions" count, with nothing of it (name, machine, project, messages). The
 admin sees every link."""
@@ -86,7 +86,8 @@ def _reader(store: Store, principal: Principal):
     """ok(side_a, side_b): may this viewer read what passed between two sessions (each side
     {key, person_id})? The admin: always. Anyone else, what they can already read: a message
     their own person sent or received (store.messages_for), or one between two team machine
-    sessions they see by project role (store.listed). A door to someone shows that person's
+    sessions they reach by project role (store.team_reach; the open team shows sessions, not
+    what other projects' sessions say to each other). A door to someone shows that person's
     sessions, never what they say to others."""
     if principal.is_admin():
         return lambda a, b: True
@@ -100,7 +101,7 @@ def _reader(store: Store, principal: Principal):
     def ok(a, b):
         if a["person_id"] == me or b["person_id"] == me:
             return True
-        return all(is_team(s["person_id"]) and store.listed(me, s["key"], s["person_id"])
+        return all(is_team(s["person_id"]) and store.team_reach(s["key"], s["person_id"], me)
                    for s in (a, b))
     return ok
 
