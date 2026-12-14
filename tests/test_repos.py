@@ -130,3 +130,20 @@ def test_the_hub_keeps_the_copys_project_for_its_brief():
     assert MemoryStore.session_project("/w/proj-a-fix", "proj-a", folders) == "proj-a"
     assert MemoryStore.session_project("/w/proj-a--2", "proj-a--2", folders) == "proj-a"
     assert MemoryStore.session_project("/w/proj-a", "x", folders) == "proj-a"
+
+
+@needs_git
+def test_an_orca_worktree_resolves_to_the_project_through_its_remote(tmp_path, home, monkeypatch):  # noqa: F811
+    main = repo(tmp_path / "src" / "proj-a", HTTP)
+    git("-c", "user.name=a", "-c", "user.email=a@b", "commit", "-q", "--allow-empty", "-m", "x", cwd=main)
+    wt = tmp_path / "orca" / "workspaces" / "proj-a" / "fix-login"
+    wt.parent.mkdir(parents=True)
+    git("worktree", "add", "-q", "-b", "alice/fix-login", str(wt), cwd=main)
+    monkeypatch.setattr(offhub, "load_team", lambda: (["proj-a"], []))
+    monkeypatch.setattr(offhub, "load_repos", lambda: {repos.fingerprint(HTTP): "proj-a"})
+    assert identity.project_of(str(wt)) == "proj-a"
+    # a task name that is no project: found by the remote only
+    wt2 = tmp_path / "orca" / "workspaces" / "other-name" / "fix-login"
+    wt2.parent.mkdir(parents=True)
+    git("worktree", "add", "-q", "-b", "alice/fix-2", str(wt2), cwd=main)
+    assert identity.project_of(str(wt2)) == "proj-a"

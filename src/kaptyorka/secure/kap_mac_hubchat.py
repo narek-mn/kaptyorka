@@ -458,6 +458,7 @@ def list_all(person: str) -> None:
            *[f"  - {p}" for p in problems],
            *([f"Next: run  sudo {kc.INSTALLER} repair  and hubchat list again. If a problem stays, send these "
               "lines to your team admin."] if problems else []))
+    kr.say(*kr.agent_forward_warning(person))
 
 
 def token_rotate(person: str) -> None:

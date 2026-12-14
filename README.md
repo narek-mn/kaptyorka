@@ -216,6 +216,8 @@ If a team chat does not start and says a wall is missing, restart the computer a
 - On a Mac it is a **TEST VERSION, not proven yet** (next section).
 - `hubchat token-rotate` gives the box a new token but does not end the old one: end it yourself as the command says.
 
+**Using Orca** (the desktop app that runs coding agents over SSH): it is fine on a personal laptop when its agents run on team machines over SSH, because then they never run on the laptop, outside the box. Once per laptop, in Orca's settings, turn off the terminal clipboard (OSC 52) setting and leave phone pairing off. Keep SSH agent forwarding off: with `ForwardAgent yes` a team machine can use your laptop's SSH key, and `hubchat list` warns when it is on. Orca starts agents with permission checks off by default ("full access"); that applies on the team machine, so the team's own rules and the hub's checks are what limit them there.
+
 **Remove it all:** `sudo /usr/local/libexec/kaptyorka/installer remove`. Every team folder goes back to you first. Then open a new terminal, and end the box's sign-ins as the command lists.
 
 ### On a Mac: TEST VERSION, not proven yet

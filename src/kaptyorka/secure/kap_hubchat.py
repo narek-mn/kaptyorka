@@ -600,6 +600,7 @@ def list_all(person: str) -> None:
            *(["Next: restart this computer and run hubchat list again. If a problem stays, send these lines "
               "to your team admin."] if problems else []))
     warn_all(person)
+    kr.say(*kr.agent_forward_warning(person))
 
 
 def read_new_token() -> str:

@@ -1519,6 +1519,44 @@ def tree_size(path: str) -> int:
     return total
 
 
+def agent_forward_warning(person: str) -> List[str]:
+    """One warning line when the person's ~/.ssh/config turns SSH agent forwarding on for a host (or
+    for every host), else []. Only `ssh -G` answers (it resolves the config and connects nowhere),
+    run as the person, never as root: a `Match exec` line in their file must not run as root.
+    Nothing else of the file is shown."""
+    try:
+        pw = pwd.getpwnam(person)
+        with open(f"{pw.pw_dir}/.ssh/config", errors="replace") as f:
+            text = f.read(200000)
+    except (KeyError, OSError):
+        return []
+    hosts: List[str] = []
+    for raw in text.splitlines():
+        parts = raw.replace("=", " ", 1).split() if raw.strip().lower().startswith("host") else []
+        if len(parts) > 1 and parts[0].lower() == "host":
+            for h in parts[1:]:
+                if h == "*" or not any(c in h for c in "*?!"):
+                    if h not in hosts:
+                        hosts.append(h)
+    on: List[str] = []
+    for h in hosts[:40]:
+        if h.startswith("-"):
+            continue
+        try:
+            r = subprocess.run(["ssh", "-G", h], capture_output=True, text=True, timeout=5,
+                               stdin=subprocess.DEVNULL, env={**CLEAN_ENV, "HOME": pw.pw_dir},
+                               user=pw.pw_uid, group=pw.pw_gid, cwd=pw.pw_dir)
+        except (OSError, subprocess.SubprocessError):
+            return []  # no ssh, or too slow: no line
+        if any(ln.split()[:2] == ["forwardagent", "yes"] for ln in r.stdout.lower().splitlines()):
+            on.append("every host" if h == "*" else h)
+    if not on:
+        return []
+    names = ", ".join(on[:5]) + (" and more" if len(on) > 5 else "")
+    return [f"WARNING: SSH agent forwarding is on for {names}: a machine you connect to (also through Orca) "
+            "can use your SSH key. Set `ForwardAgent no` for it in ~/.ssh/config."]
+
+
 def say(*lines: str) -> None:
     """Lines for the person's terminal, each made safe (kc.term): a name the box chose that
     reaches a message anyway cannot carry an escape sequence or a line break."""
