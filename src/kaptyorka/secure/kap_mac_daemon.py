@@ -8,6 +8,8 @@ the systemd-style LISTEN_* names still fit). The services are the Linux ones, un
   kap_mac_daemon.py canary MARK        the canaries the self-check proves alive (as nobody)
   kap_mac_daemon.py relay              relay.py as _kaptyorka, one door per box
   kap_mac_daemon.py egress BOX         egress.py (the forwarder) as _kapproxy on 127.0.0.1:<port>
+  kap_mac_daemon.py ssh BOX            one SSH connection (launchd's inetd way): checks, then sshd -i as
+                                       the box user in the box profile (kap_mac_ssh)
 
 Installed as /usr/local/libexec/kaptyorka/kap_mac_daemon.py. Standard library only.
 """
@@ -186,6 +188,12 @@ def main(argv) -> int:
         return canary(argv[1])
     if argv == ["pf"]:
         return pf()
+    if len(argv) == 2 and argv[0] == "ssh":
+        if __package__:
+            from . import kap_mac_ssh
+        else:
+            import kap_mac_ssh
+        return kap_mac_ssh.step(argv[1])
     print(__doc__, file=sys.stderr)
     return 2
 

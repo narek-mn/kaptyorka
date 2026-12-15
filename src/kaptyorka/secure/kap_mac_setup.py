@@ -24,10 +24,12 @@ import subprocess
 import sys
 
 if __package__:
-    from . import kap_mac as km, kap_setup as ks, kap_tools, kap_update, kapcommon as kc, kaproot as kr
+    from . import kap_mac as km, kap_mac_ssh as kms, kap_setup as ks, kap_tools, kap_update, kapcommon as kc, \
+        kaproot as kr
 else:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import kap_mac as km
+    import kap_mac_ssh as kms
     import kap_setup as ks
     import kap_tools
     import kap_update
@@ -50,7 +52,10 @@ PROGRAMS = (  # (source, name in /usr/local/libexec/kaptyorka, mode); programs g
     ("kap_release.py", "kap_release.py", 0o644), ("kap_installer.py", "kap_installer.py", 0o644),
     ("kap_setup.py", "kap_setup.py", 0o644), ("kap_mac_setup.py", "kap_mac_setup.py", 0o644),
     ("kap_claude_token.py", "kap_claude_token.py", 0o644),
-    ("kap_sshhost.py", "kap_sshhost.py", 0o644),   # imported by kap_hubchat and kap_setup; `kaptyorka ssh` is Linux only
+    # the SSH host `box` (kaptyorka ssh): root's half (shared parts, the LaunchDaemon's), the box-side gate,
+    # the person's half
+    ("kap_sshhost.py", "kap_sshhost.py", 0o644), ("kap_mac_ssh.py", "kap_mac_ssh.py", 0o644),
+    ("kap_sshgate.py", "ssh-gate", 0o755), ("kap_sshconf.py", "kap_sshconf.py", 0o644),
 )
 RC_FILES = (".zshrc", ".zshenv", ".zprofile", ".bashrc", ".bash_profile", ".profile", ".config/fish/config.fish")
 HOOK_FILES = km.SHELL_FILES
@@ -186,6 +191,10 @@ def install_code(ver: str, py: str) -> None:
     for tool in ("claude", "opencode", "codex", "cursor-agent", "kimi"):
         kr.write_file(f"{kc.SHIMS}/{tool}", f"#!/bin/sh\n# kaptyorka: {tool} through the launcher (a team folder: the box)\n"
                                             f"exec {kc.LIBEXEC}/launch {tool} \"$@\"\n", 0o755)
+    # the tool shims first on an SSH session's PATH in the box (ssh-gate), under this Mac's Python
+    kr.mkdir(kc.BOX_SHIMS, 0o755)
+    for tool in ks.BOX_BIN_TOOLS:
+        kr.write_file(f"{kc.BOX_SHIMS}/{tool}", box_bin_text(tool, py), 0o755)
     kr.mkdir(kc.OPT, 0o755)
     for part, files in (("egress", {"kap_egress.py": "egress.py"}),
                         ("box", {"kap_proxybridge.py": "proxybridge.py", "kap_helper.py": "helper.py",
@@ -203,6 +212,13 @@ def install_code(ver: str, py: str) -> None:
         os.replace(cur + ".new", cur)
     kr.mkdir(kc.TOOLS_DIR, 0o755)
     kr.mkdir(kc.TOOLS_DIR + "/bin", 0o755)
+
+
+def box_bin_text(tool: str, py: str) -> str:
+    if tool == "claude":
+        return ("#!/bin/sh\n# kaptyorka: claude in an SSH session asks the box helper, which holds the token\n"
+                f"exec {py} -I {kc.BOXCODE}/helper.py claude \"$@\"\n")
+    return f"#!/bin/sh\n# kaptyorka: {tool} with the box's own settings\nexec {py} -I {km.BOX_EXEC} {tool} \"$@\"\n"
 
 
 def box_file(rel: str, py: str) -> bytes:
@@ -381,6 +397,8 @@ def install_daemons(py: str) -> None:
     km.pf_load()
     for name, data in km.daemons(py, km.boxes()).items():
         km.load_daemon(name, data)
+    for b in km.boxes():   # the SSH host's config and daemon carry this release's (and this Python's) lines
+        kms.refresh(kr.box_owner(b).split("\n")[0], b, py)
     # a relay that already ran has only the doors it started with
     km.launchctl("kickstart", "-k", f"system/{km.label('relay')}")
 
@@ -540,8 +558,9 @@ def install(a) -> int:
     rc = apply(person, v, rt, a, specs, py)
     if rc:
         return rc
+    ssh = ks.ssh_step(person, python=py)
     say("", "kaptyorka is installed.",
-        *a.get("_later", []),
+        *a.get("_later", []), *ssh,
         "Next:",
         "  1. Open a new terminal.",
         "  2. cd ~/path/to/project && kaptyorka add",
@@ -630,6 +649,10 @@ def remove(a) -> int:
                 mh.remove(person, name, uninstall=True)
             except (Refuse, OSError) as e:
                 failed.append(f"{name}: {e}")
+        try:   # the SSH host: its daemon, its connections, its files (the person's ~/.ssh/config: leave did it)
+            kms.disable(box)
+        except (Refuse, OSError):
+            pass
         end_box_procs(box)
         km.unload_daemon(f"egress.{box}")
         try:

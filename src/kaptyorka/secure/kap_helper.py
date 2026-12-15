@@ -65,6 +65,7 @@ if MAC:
     VIEW = "/Users/Shared/kaptyorka"
     STATE = f"/private/var/run/kapbox/{pwd.getpwuid(os.getuid()).pw_name[4:]}/chats"
     RELAY_DIR = "/private/var/run/kaptyorka/relay"
+    CLAUDE_DOOR = f"/private/var/run/kapbox/{pwd.getpwuid(os.getuid()).pw_name[4:]}/claude.sock"
 TOOLS_BIN = "/opt/kap-tools/bin"
 BOXES = "/etc/kaptyorka/boxes"
 BOXCONF = "/etc/kaptyorka/box"
@@ -873,8 +874,30 @@ DOOR_MAX = 1 << 20
 DOOR_FDS = 4
 
 
+def mac_ssh_sessions(netstat: str, port: int) -> int:
+    """macOS: the open connections to the box's SSH port on loopback, from `netstat -an -p tcp`
+    (the box profile hides other processes, even its own sshd's, so they are counted by their
+    connection: launchd holds the port, each connection is one sshd of the box)."""
+    if not port:
+        return 0
+    ends = {f"127.0.0.1.{port}", f"::1.{port}"}
+    n = 0
+    for line in netstat.splitlines():
+        p = line.split()
+        n += len(p) >= 6 and p[0].startswith("tcp") and p[3] in ends and p[5] == "ESTABLISHED"
+    return n
+
+
 def ssh_sessions(proc: str = "/proc") -> int:
     """This box user's sshd processes (each SSH connection's server runs as the box user)."""
+    if MAC:
+        try:
+            port = int(open(f"{BOXES}/{box_name()}/ssh.port").read(16).strip() or 0)
+            out = subprocess.run(["/usr/sbin/netstat", "-an", "-p", "tcp"], capture_output=True, text=True,
+                                 timeout=10, stdin=subprocess.DEVNULL).stdout
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return 0
+        return mac_ssh_sessions(out, port)
     n, me = 0, str(os.getuid())
     try:
         names = os.listdir(proc)
@@ -927,14 +950,22 @@ def door_request(conn: socket.socket) -> Tuple[dict, List[int]]:
         raise
 
 
+def fd_path(fd: int) -> str:
+    """The path of an open folder: /proc on Linux, fcntl F_GETPATH on macOS."""
+    if sys.platform == "darwin":
+        import fcntl
+        return fcntl.fcntl(fd, 50, bytes(1024)).split(b"\0", 1)[0].decode("utf-8", "surrogateescape")   # F_GETPATH
+    return os.readlink(f"/proc/self/fd/{fd}")
+
+
 def door_check(req: dict, cwd_fd: int) -> Tuple[List[str], str]:
     """(claude's arguments, the folder) for a request, or kc.Refuse with enter's own lines."""
     try:
-        cwd = os.readlink(f"/proc/self/fd/{cwd_fd}")
+        cwd = fd_path(cwd_fd)
     except OSError:
         raise kc.Refuse("the current folder is gone")
     if not team_place(cwd):
-        raise kc.Refuse(f"{kc.shown(cwd)} is not a team folder: cd into /srv/team/<you>/<folder> first")
+        raise kc.Refuse(f"{kc.shown(cwd)} is not a team folder: cd into {VIEW}/<you>/<folder> first")
     # The helper's unit has a mount namespace of its own (the same walls, another instance), so
     # claude starts in the folder by its path, which must name the very folder the client is in.
     try:
@@ -973,6 +1004,8 @@ def door_spawn(token: str, args: List[str], fds: List[int], env: dict, cwd: str,
     if theirs is not None:
         env.update(LISTEN_FDS="1", LISTEN_FDNAMES="claude-token")
     argv = [exe, "claude", *args]
+    if MAC and exe == BOX_EXEC:   # macOS: the box's programs run under kaptyorka's Python (kap_mac.python)
+        argv, exe = [sys.executable, "-I", BOX_EXEC, "claude", *args], sys.executable
     want = os.fstat(fds[0])   # the folder door_check passed: the path must still name it after chdir
     with warnings.catch_warnings():   # the helper's threads: the child only makes system calls before exec
         warnings.simplefilter("ignore", DeprecationWarning)
@@ -1097,7 +1130,7 @@ def claude_client(args: List[str], door: str = CLAUDE_DOOR) -> int:
     """box-bin/claude: hand args, the folder and stdio to the door; pass signals on; exit as
     claude did."""
     try:
-        cwd = os.open(".", os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC)
+        cwd = os.open(".", getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_CLOEXEC)
     except OSError:
         print("claude: the current folder is gone", file=sys.stderr)
         return 2
@@ -1342,11 +1375,10 @@ def main(argv: List[str]) -> int:
             log(f"proxy bridge not started: {e}")
         os.makedirs(STATE, mode=0o700, exist_ok=True)
         helper = Helper(box, relay_socket(box), token=token)
-        if not MAC:
-            try:
-                threading.Thread(target=door_serve, args=(helper,), kwargs={"stop": stop}, daemon=True).start()
-            except OSError as e:
-                log(f"claude door not started: {e}")
+        try:
+            threading.Thread(target=door_serve, args=(helper,), kwargs={"stop": stop}, daemon=True).start()
+        except OSError as e:
+            log(f"claude door not started: {e}")
         helper.loop(idle, stop)
         # SIGTERM (the unit's time limit; systemd starts the next helper on the same socket): the
         # connections already open get DRAIN_S to finish; new ones wait in the socket's queue

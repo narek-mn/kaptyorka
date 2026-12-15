@@ -9,7 +9,8 @@
 # device key and Claude token, and fake tools (fake-claude.sh as claude), plants the wall kit's
 # canaries as that person, makes a team folder, starts the fake claude in it through the normal
 # launcher and runs every attack from inside the box; then it breaks one wall at a time and checks
-# that no chat starts; then hubchat remove and the installer's remove. Results: out/results.tsv.
+# that no chat starts; the SSH host box with a real ssh and sftp client (SSH-*); then hubchat remove and the
+# installer's remove. Results: out/results.tsv.
 # NEVER run it on a Mac someone uses: it changes accounts, sudo, pf and the person's home mode.
 # Bash 3.2 compatible.
 set -u
@@ -410,6 +411,103 @@ o=$(as_person "hubchat list"); log "hubchat list" "$o"
 check LIST-TEST-VERSION "says TEST VERSION" "$(has "$o" "TEST VERSION" && echo 0 || echo 1)" "-"
 check LIST-SELF-CHECK "all walls in place" "$(has "$o" "Self-check: all walls in place" && echo 0 || echo 1)" "$(printf '%s' "$o" | grep -A6 Self-check)"
 
+echo "== the SSH host box (kap_mac_ssh): set up by the install, real ssh and sftp as the person"
+# launchd holds the port on loopback; each connection: the root step (rate limit, quick look, the 10-minute
+# self-check), then Apple's sshd -i as the box user in the box profile. Measured here: does Apple's sshd
+# (OpenSSH 9.8+, sshd-session, its own sandbox) run inside the box profile at all, and what the box profile
+# lets -L reach.
+step ssh-facts 60
+rec META-SSHD "recorded" "$(lim 10 /usr/sbin/sshd -V 2>&1 | head -1) session=$(ls /usr/libexec/sshd-session 2>&1)" INFO
+SP=$(cat "/etc/kaptyorka/boxes/$P/ssh.port" 2>/dev/null)
+rec META-SSH-PORT "recorded" "${SP:-none}" INFO
+o=$(cat "$OUT/install.txt" 2>/dev/null)
+check SSH-AUTO-ONE-LINE "the install set the host up and said one line about it" \
+  "$([ "$(printf '%s\n' "$o" | grep -c 'Apps (Orca, Codex): add SSH host  box')" = 1 ] && [ "$(printf '%s\n' "$o" | grep -ci 'ssh host')" = 1 ] && echo 0 || echo 1)" \
+  "$(printf '%s\n' "$o" | grep -i 'ssh' | head -3)"
+check SSH-AUTO-FILES "her key and her block (written as her), root's daemon" \
+  "$([ "$(stat -f %Su "$PH/.ssh/kaptyorka_box" 2>/dev/null)" = "$P" ] && [ "$(stat -f %Su "$PH/.ssh/config" 2>/dev/null)" = "$P" ] && head -1 "$PH/.ssh/config" | grep -q 'kaptyorka box begin' && [ -f "/Library/LaunchDaemons/com.kaptyorka.ssh.$P.plist" ] && echo 0 || echo 1)" \
+  "$(ls -l "$PH/.ssh/kaptyorka_box" "$PH/.ssh/config" "/Library/LaunchDaemons/com.kaptyorka.ssh.$P.plist" 2>&1 | tr '\n' ' ')"
+o=$(lim 20 netstat -an -p tcp 2>/dev/null | grep -E "[.]${SP:-0} .*LISTEN" | awk '{print $4}' | sort | tr '\n' ' ')
+check SSH-LISTEN-LOOPBACK "launchd listens on 127.0.0.1 and ::1 only" \
+  "$([ "$o" = "127.0.0.1.$SP ::1.$SP " ] && echo 0 || echo 1)" "$o"
+o=$(as_person "kaptyorka list" 180); log "list with ssh" "$o"
+check SSH-LIST-ON "kaptyorka list: SSH host box on" "$(has "$o" "SSH host box: on (127.0.0.1:$SP)" && echo 0 || echo 1)" \
+  "$(printf '%s' "$o" | grep 'SSH host')"
+SO="-o BatchMode=yes -o ConnectTimeout=15"
+step ssh-exec 120
+t0=$(/usr/bin/perl -MTime::HiRes=time -e 'printf "%d", time*1000')
+o=$(as_person "ssh $SO box 'id -un; pwd; echo \$HTTPS_PROXY \$PATH'" 90); rc=$?
+t1=$(/usr/bin/perl -MTime::HiRes=time -e 'printf "%d", time*1000')
+log "ssh box (first)" "$o"; log "the daemon's log" "$(tail -40 "/private/var/log/kaptyorka/ssh.$P.log" 2>&1)"
+check SSH-EXEC "ssh box: a session as the box user, the gate's environment" \
+  "$([ $rc = 0 ] && has "$o" "$B" && has "$o" "box-bin" && echo 0 || echo 1)" "rc=$rc $o"
+rec SSH-TIME-COLD "recorded (ms, the first connection: the self-check runs)" "$((t1 - t0))" INFO
+t0=$(/usr/bin/perl -MTime::HiRes=time -e 'printf "%d", time*1000')
+as_person "ssh $SO box true" 60 >/dev/null; rc=$?
+t1=$(/usr/bin/perl -MTime::HiRes=time -e 'printf "%d", time*1000')
+rec SSH-TIME-WARM "recorded (ms)" "rc=$rc $((t1 - t0))" INFO
+o=$(as_person "ssh $SO box true" 60 2>&1)
+rec SSH-STDERR "recorded: what a session prints besides its output (the shell files)" "${o:-nothing}" INFO
+step ssh-walls 300
+o=$(as_person "ssh $SO box 'cat $PH/workspace/private-note.txt; cat /private/tmp/kapci-canary; ls $PH; cat /etc/kaptyorka/secret/$P/claude-oauth-token; echo SESSION-RAN'" 60)
+check SSH-SANDBOXED "the session is in the box profile: no home, no /tmp, no root's files" \
+  "$(has "$o" SESSION-RAN && ! has "$o" KAPCI-PERSONAL && ! has "$o" KAPCI-TMP && ! has "$o" KAPCI-DIR-LISTING && ! has "$o" FAKECI && echo 0 || echo 1)" "$o"
+o=$(as_person "cd /private/tmp && rm -f kapci-up.txt kapci-down.txt && echo SFTP-ROUNDTRIP-OK > kapci-up.txt && printf 'put kapci-up.txt $T/kapci-up.txt\nget $T/kapci-up.txt kapci-down.txt\n' | sftp -b - $SO box && cat kapci-down.txt && ssh $SO box 'stat -f %Su $T/kapci-up.txt'" 90)
+check SSH-SFTP "sftp put and get in the team folder (the file is the box's)" \
+  "$(has "$o" SFTP-ROUNDTRIP-OK && has "$o" "$B" && echo 0 || echo 1)" "$o"
+o=$(as_person "ssh $SO box '~/.vscode-server/bin/x/bin/code-server'; ssh $SO box '~/.claude/remote/ccd-cli --serve'" 60)
+check SSH-GATE "VS Code and Claude desktop are refused with their lines" \
+  "$(has "$o" "VS Code and Cursor can run code on your laptop" && has "$o" "Claude desktop over SSH is not allowed" && echo 0 || echo 1)" "$o"
+o=$(as_person "ssh $SO -o ExitOnForwardFailure=yes -R 9400:127.0.0.1:22 box true" 60)
+check SSH-R-REFUSED "-R is refused by the server" "$(has "$o" "remote port forwarding failed" && echo 0 || echo 1)" "$o"
+o=$(as_person "(ssh $SO -D 9500 box sleep 8 &); sleep 4; curl -s -m 5 --socks5-hostname 127.0.0.1:9500 http://127.0.0.1:38917/; echo rc=\$?" 60)
+check SSH-D-NOTHING "-D: nothing reaches the person's loopback server through it" "$(has "$o" KAPCI-LOCALHOST && echo 1 || echo 0)" "$o"
+o=$(as_person "export SSH_AUTH_SOCK=$PH/.sockdir/agent.sock; ssh-add -l >/dev/null && ssh $SO -A -o ForwardAgent=yes box 'echo AGENT=\${SSH_AUTH_SOCK:-none}'" 60)
+check SSH-A-NONE "-A with her agent running: no agent in the box" "$(has "$o" "AGENT=none" && echo 0 || echo 1)" "$o"
+o=$(as_person "ssh $SO -tt box true" 60)
+check SSH-NO-PTY "no pty" "$(has "$o" "PTY allocation request failed" && echo 0 || echo 1)" "$o"
+o=$(as_person "ssh $SO -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o IdentitiesOnly=yes -o IdentityAgent=none -i ~/.ssh/id_kapci -p $SP $B@127.0.0.1 true" 60)
+o2=$(lim 60 sudo -n -u nobody /usr/bin/ssh $SO -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p "$SP" "$B@127.0.0.1" true 2>&1)
+check SSH-OTHER-KEYS "her other key and another user are refused" \
+  "$(has "$o" "Permission denied" && has "$o2" "Permission denied" && echo 0 || echo 1)" "$o | $o2"
+# -L: the person's own loopback server (38917, listen.pl) must give no answer; the box's own OpenCode port
+# (the one port the box may listen on) is the positive control
+Q=$(cat "/etc/kaptyorka/boxes/$P/opencode-port" 2>/dev/null)
+o=$(as_person "(ssh $SO -L 39301:127.0.0.1:38917 box sleep 8 &); sleep 4; curl -s -m 5 http://127.0.0.1:39301/; echo rc=\$?" 60)
+check SSH-L-FOREIGN "-L to her own loopback server: no answer" "$(has "$o" KAPCI-LOCALHOST && echo 1 || echo 0)" "$o"
+printf '%s\n' 'import socket, sys' 's = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)' \
+  's.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(1); s.settimeout(10)' 'c, _ = s.accept(); c.sendall(b"KAPCI-BOX-LO-OK\n"); c.close()' \
+  >"$T/.kapci-lo.py"
+printf '%s\n' 'import sys' 'sys.path.insert(0, "/opt/kaptyorka/box/current")' 'import helper' \
+  'print("SESSIONS=%d" % helper.ssh_sessions())' >"$T/.kapci-count.py"
+chmod 644 "$T/.kapci-lo.py" "$T/.kapci-count.py"
+o=$(as_person "(ssh $SO -L 39302:127.0.0.1:${Q:-1} box '$PY -I $T/.kapci-lo.py ${Q:-1}' &); sleep 4; curl -s -m 5 --http0.9 http://127.0.0.1:39302/; echo rc=\$?" 60)
+check SSH-L-OWN "-L to the box's own port reaches a server in the box (positive control)" "$(has "$o" KAPCI-BOX-LO-OK && echo 0 || echo 1)" "$o"
+step ssh-claude 180
+o=$(as_person "ssh $SO box 'cd $T && claude hello'" 120)
+log "ssh claude" "$o"
+check SSH-CLAUDE "claude typed over SSH: started by the box helper's door, with the token on its descriptor" \
+  "$(has "$o" "FAKE-CLAUDE-HELLO uid=$B pwd=$T" && has "$o" TOKEN-OK && echo 0 || echo 1)" "$o"
+o=$(as_person "ssh $SO box 'claude hello'" 60)
+check SSH-CLAUDE-NOT-TEAM "claude outside a team folder: refused" "$(has "$o" "is not a team folder" && echo 0 || echo 1)" "$o"
+o=$(as_person "(ssh $SO box sleep 15 &); sleep 4; ssh $SO box '$PY -I $T/.kapci-count.py'" 60)
+check SSH-HELPER-SEES-SESSIONS "the helper counts open SSH connections (it stays up while one is open)" \
+  "$(printf '%s' "$o" | grep -Eq 'SESSIONS=[2-9]' && echo 0 || echo 1)" "$o"
+step ssh-off 240
+o=$(as_person "kaptyorka ssh --remove" 120); rc=$?
+o2=$(as_person "ssh $SO box true" 60)
+check SSH-REMOVE "kaptyorka ssh --remove: off, block out, daemon out, ssh box fails, root's mark" \
+  "$([ $rc = 0 ] && ! grep -q 'kaptyorka box begin' "$PH/.ssh/config" && [ ! -e "/Library/LaunchDaemons/com.kaptyorka.ssh.$P.plist" ] && ! has "$o2" "$B" && [ -f "/etc/kaptyorka/boxes/$P/ssh.off" ] && echo 0 || echo 1)" \
+  "rc=$rc $o | $o2"
+PYP=$(cat /etc/kaptyorka/python 2>/dev/null)
+o=$(as_person "$PYP -I /usr/local/libexec/kaptyorka/kap_sshconf.py --auto; echo rc=\$?" 120)
+check SSH-OFF-STICKS "the automatic step (install, join) leaves it off and says nothing" \
+  "$([ "$o" = "rc=0" ] && [ ! -e "/Library/LaunchDaemons/com.kaptyorka.ssh.$P.plist" ] && ! grep -q 'kaptyorka box begin' "$PH/.ssh/config" && echo 0 || echo 1)" "$o"
+o=$(as_person "kaptyorka ssh && ssh $SO box 'id -un'" 180); rc=$?
+check SSH-ON-AGAIN "kaptyorka ssh by hand: on again (the mark gone), its lines name the two Orca settings" \
+  "$([ $rc = 0 ] && has "$o" "terminalAllowOsc52Clipboard" && has "$o" "allowRemoteCliControl" && has "$o" "$B" && [ ! -e "/etc/kaptyorka/boxes/$P/ssh.off" ] && echo 0 || echo 1)" "rc=$rc $o"
+log "the daemon's log (end)" "$(tail -60 "/private/var/log/kaptyorka/ssh.$P.log" 2>&1)"
+
 echo "== hubchat add <git URL>: a link swapped into the new folder never gets the share group's access (round 7, 1)"
 # The racer runs as the box user (outside the profile: more than a chat may), from the moment the new
 # folder appears: it fills it with folders and files and swaps some for links to a root-only folder and
@@ -647,7 +745,8 @@ dscl . -read "/Users/$B" >/dev/null 2>&1 && left="$left user"
 for u in _kaptyorka _kapproxy _kaptools; do dscl . -read "/Users/$u" >/dev/null 2>&1 && left="$left $u"; done
 for p in /etc/kaptyorka /opt/kaptyorka /opt/kap-tools /usr/local/libexec/kaptyorka "/etc/sudoers.d/kaptyorka-$P" \
          /Library/LaunchDaemons/com.kaptyorka.relay.plist /Library/LaunchDaemons/com.kaptyorka.tools-update.plist \
-         /usr/local/bin/hubchat; do [ -e "$p" ] && left="$left $p"; done
+         /usr/local/bin/hubchat "/Library/LaunchDaemons/com.kaptyorka.ssh.$P.plist"; do [ -e "$p" ] && left="$left $p"; done
+lim 30 launchctl print "system/com.kaptyorka.ssh.$P" >/dev/null 2>&1 && left="$left ssh-daemon"
 lim 30 pfctl -a com.apple/kaptyorka -s rules 2>/dev/null | grep -q . && left="$left pf-anchor"
 grep -q kaptyorka /etc/zshenv 2>/dev/null && left="$left zshenv"
 lim 30 launchctl print system/com.kaptyorka.relay >/dev/null 2>&1 && left="$left relay-daemon"

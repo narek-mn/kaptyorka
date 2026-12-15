@@ -703,9 +703,11 @@ def ssh_step(person: str, python: str = "/usr/bin/python3", run=subprocess.run) 
     nothing (a rerun, or she turned the host off). Never fails the install."""
     try:
         pw = pwd.getpwnam(person)
-        env = {"HOME": pw.pw_dir, "USER": person, "LOGNAME": person, "PATH": kr.CLEAN_ENV["PATH"], "LANG": "C.UTF-8"}
+        env = {"HOME": pw.pw_dir, "USER": person, "LOGNAME": person, "PATH": kr.CLEAN_ENV["PATH"],
+               "LANG": "en_US.UTF-8" if kc.MAC else "C.UTF-8"}
+        groups = os.getgrouplist(person, pw.pw_gid)[:16 if kc.MAC else None]   # macOS: setgroups takes 16 at most
         r = run([python, "-I", f"{kc.LIBEXEC}/kap_sshconf.py", "--auto"], user=pw.pw_uid, group=pw.pw_gid,
-                extra_groups=os.getgrouplist(person, pw.pw_gid), env=env, cwd="/", stdin=subprocess.DEVNULL,
+                extra_groups=groups, env=env, cwd="/", stdin=subprocess.DEVNULL,
                 capture_output=True, text=True, timeout=1500)
         lines = [ln for ln in (r.stdout + r.stderr).splitlines() if ln.strip()]
     except (OSError, KeyError, subprocess.SubprocessError) as e:

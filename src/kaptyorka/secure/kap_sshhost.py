@@ -119,10 +119,11 @@ def authorized_line(b64: str, person: str) -> str:
 
 # ---------------------------------------------------------------------------- the files
 
-def sshd_config(box: str) -> str:
+def sshd_config(box: str, force: str = GATE) -> str:
     """The private sshd's settings. It runs as the box user (sshd -i, the connection from
     systemd), so it can only ever log in that user; every forwarding it does is in the box's own
-    network namespace. ForceCommand: every session goes through the box-side gate."""
+    network namespace. ForceCommand: every session goes through the box-side gate (on macOS
+    with its arguments, kap_mac_ssh.force_command)."""
     f = files(box)
     return f"""# kaptyorka (root-owned, read-only in the box): the SSH host `box`. sshd -i runs as {kc.box_user(box)}.
 HostKey {f['hostkey']}
@@ -162,7 +163,7 @@ Banner none
 Compression no
 UseDNS no
 Subsystem sftp internal-sftp
-ForceCommand {GATE}
+ForceCommand {force}
 LogLevel VERBOSE
 """
 

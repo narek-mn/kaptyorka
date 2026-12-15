@@ -34,7 +34,8 @@ HOST = "box"
 BEGIN = "# kaptyorka box begin (written by `kaptyorka ssh`; `kaptyorka ssh --remove` takes it out)"
 END = "# kaptyorka box end"
 INFO_RX = re.compile(r"KAPTYORKA-SSH port=(\d{5}) user=(kap-[a-z0-9_-]{1,28}) alias=([a-z0-9_-]{1,60}) "
-                     r"known=(/etc/kaptyorka/boxes/[a-z0-9_-]{1,28}/ssh_known_hosts)")
+                     r"known=((?:/private)?/etc/kaptyorka/boxes/[a-z0-9_-]{1,28}/ssh_known_hosts)")
+TEAM_VIEW = "/Users/Shared/kaptyorka" if sys.platform == "darwin" else "/srv/team"
 
 
 class Refuse(Exception):
@@ -258,7 +259,7 @@ def auto(home: str, person: str, run=None) -> str:
     return AUTO_LINE if put_block(home, info) == "written" else ""
 
 
-DONE = ("SSH host `box` is on: in Orca and in the Codex app, add the SSH host  box  and open /srv/team/{person}/<folder>.",
+DONE = ("SSH host `box` is on: in Orca and in the Codex app, add the SSH host  box  and open {view}/{person}/<folder>.",
         "In Orca's settings for host box turn OFF: terminal OSC 52 clipboard (terminalAllowOsc52Clipboard)",
         "and \"Allow this host to control Orca browser tabs\" (allowRemoteCliControl).",
         "Not allowed: Claude desktop, VS Code and Cursor. Undo: kaptyorka ssh --remove")
@@ -266,8 +267,6 @@ DONE = ("SSH host `box` is on: in Orca and in the Codex app, add the SSH host  b
 
 def main(argv) -> int:
     try:
-        if sys.platform == "darwin":
-            raise Refuse("kaptyorka ssh: not on macOS yet")
         if os.geteuid() == 0:
             raise Refuse("run kaptyorka ssh as yourself, not as root")
         me = pwd.getpwuid(os.getuid())
@@ -298,7 +297,7 @@ def main(argv) -> int:
         info = parse_info(root("ssh-key", pub + "\n"))
         put_block(home, info)
         for line in DONE:
-            print(line.format(person=me.pw_name))
+            print(line.format(person=me.pw_name, view=TEAM_VIEW))
         return 0
     except Refuse as e:
         msg = str(e)

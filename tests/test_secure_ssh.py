@@ -20,6 +20,15 @@ from kaptyorka.secure import kap_sshgate as gate
 from kaptyorka.secure import kap_sshhost as sh
 from kaptyorka.secure import kap_setup as setup
 
+@pytest.fixture(autouse=True)
+def no_real_person_or_root(tmp_path, monkeypatch):
+    """Never the real home or the real root program: main() of kap_sshconf sees a stand-in person
+    in a temp home, and its sudo names a program that does not exist."""
+    monkeypatch.setattr(sc.pwd, "getpwuid", lambda uid: type("P", (), {"pw_dir": str(tmp_path), "pw_name": "alice"})())
+    monkeypatch.setattr(sc, "LIBEXEC", "/nonexistent/kaptyorka-test")
+    monkeypatch.setattr(sc, "BOXES", str(tmp_path / "no-boxes"))
+
+
 linux_only = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux box")
 PUB_B64 = base64.b64encode(sh.ED25519_BLOB + bytes(range(32))).decode()
 PUB = f"ssh-ed25519 {PUB_B64} kaptyorka box"
@@ -252,10 +261,15 @@ def test_make_key_once(tmp_path):
     assert len(calls) == 1 and calls[0][:7] == ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C"]
 
 
-def test_macos_says_not_yet(monkeypatch, capsys):
-    monkeypatch.setattr(sc.sys, "platform", "darwin")
-    assert sc.main([]) == 2
-    assert capsys.readouterr().err.strip() == "kaptyorka ssh: not on macOS yet"
+def test_macos_runs_the_same_steps(tmp_path, monkeypatch, capsys):
+    """macOS: no refusal any more; the same key, root answer and block (root's files are under
+    /private/etc there); the done line names the Mac's team area."""
+    monkeypatch.setattr(sc, "TEAM_VIEW", "/Users/Shared/kaptyorka")
+    monkeypatch.setattr(sc, "make_key", lambda home, run=None: PUB)
+    monkeypatch.setattr(sc, "root", lambda cmd, stdin="", **k: ANSWER.replace("known=/etc", "known=/private/etc"))
+    assert sc.main([]) == 0
+    assert "open /Users/Shared/kaptyorka/alice/<folder>" in capsys.readouterr().out
+    assert "UserKnownHostsFile /private/etc/kaptyorka/boxes/alice/ssh_known_hosts" in (tmp_path / ".ssh" / "config").read_text()
 
 
 # ---------------------------------------------------------------------------- the helper's claude door

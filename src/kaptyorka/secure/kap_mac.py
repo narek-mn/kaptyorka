@@ -240,7 +240,8 @@ def box_profile(box: str, person: str, proxy_port: int, darwin_dir: str = "", ex
         raise Refuse("bad developer tools app")
     home = real(kc.box_home(box))
     team = team_root(person)
-    rw = [f"{home}/{d}" for d in kc.STATE_DIRS] + [real(box_tmp(box)), real(box_run(box)), team]
+    # kc.APP_DIRS: an app server's folder (Orca's, over the SSH host `box`, kap_mac_ssh)
+    rw = [f"{home}/{d}" for d in kc.STATE_DIRS + kc.APP_DIRS] + [real(box_tmp(box)), real(box_run(box)), team]
     if darwin_dir:
         rw.append(darwin_dir)
     # the locked files and folders, and OpenCode's two box-owned folders above its locked ones: a
@@ -1122,7 +1123,8 @@ def outside_check(person: str, box: str) -> List[str]:
         bad.append(str(e))
     bad += account_problems(person, box)
     for top in (LIBEXEC, ETC, OPT, TOOLS_DIR, f"{SUDOERS_DIR}/kaptyorka-{person}",
-                *(plist_path(n) for n in ("pf", "canary", "relay", "update", "tools-update", f"egress.{box}"))):
+                *(plist_path(n) for n in ("pf", "canary", "relay", "update", "tools-update", f"egress.{box}")),
+                *([plist_path(f"ssh.{box}")] if os.path.lexists(plist_path(f"ssh.{box}")) else [])):
         p = tree_problem(top)
         if p:
             bad.append(p)

@@ -455,6 +455,7 @@ def list_all(person: str, verbose: bool = False) -> None:
         allow = sorted(kc.parse_allow(kr.read_text(f"{kc.BOXES}/{box}/egress-allow")).items())
         kr.say("    may reach: " + ", ".join(h + ("" if ports == {443} else ":" + "/".join(map(str, sorted(ports))))
                                          for h, ports in allow))
+    kr.say(hc.ssh_host().status_line(box))
     if kr.read_text(km.PROFILE_EXTRA).strip():
         kr.say(f"WARNING: {km.PROFILE_EXTRA} adds rules to the box's profile (root wrote them). They may open a wall.")
     km.repair_before_start(person, box)
@@ -504,6 +505,9 @@ def main(argv) -> int:
         except BlockingIOError:
             raise Refuse("kaptyorka is installing its own update right now: try again in a few minutes")
         cmd, rest = argv[0], argv[1:]
+        auto = cmd == "ssh-key" and rest == ["--auto"]   # the installer's and join's (kap_sshconf.py --auto)
+        if auto:
+            rest = []
         opts = {"--name": "", "--yes": False, "--force": False, "-v": False}
         pos = []
         while rest:
@@ -529,7 +533,11 @@ def main(argv) -> int:
             remove(person, pos[0])
         elif cmd == "list" and not pos and not any(v for k, v in opts.items() if k != "-v"):
             list_all(person, opts["-v"])
-        elif cmd in ("join", "leave", "page", "repair"):
+        elif cmd == "ssh-key" and not pos and not any(opts.values()):
+            hc.ssh_key(person, auto)
+        elif cmd == "ssh-off" and not pos and not any(opts.values()):
+            hc.ssh_off(person)
+        elif cmd in ("join", "leave", "page", "repair", "ssh"):
             raise Refuse(f"{cmd} runs as you, not through sudo: type  kaptyorka {cmd}")
         elif cmd == "token-rotate" and not pos and not any(opts.values()):
             token_rotate(person)

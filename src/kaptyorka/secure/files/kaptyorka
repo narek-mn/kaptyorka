@@ -5,6 +5,9 @@
 # ssh runs as the person (key, ~/.ssh/config) and asks the root program for the rest.
 L=/usr/local/libexec/kaptyorka
 case "$(uname)" in Darwin) E=/private/etc/kaptyorka; OPEN=open;; *) E=/etc/kaptyorka; OPEN=xdg-open;; esac
+# the person's Python for kap_sshconf (key, ~/.ssh/config) and kap_update: on a Mac the one kaptyorka runs
+py=/usr/bin/python3
+if [ "$(uname)" = Darwin ]; then p=$(cat "$E/python" 2>/dev/null); case "$p" in /*) [ -f "$p" ] && py=$p;; esac; fi
 case "$1" in
 --version|version)
   [ $# -eq 1 ] || { echo "kaptyorka: usage: kaptyorka --version" >&2; exit 2; }
@@ -14,7 +17,7 @@ join)
   [ $# -eq 2 ] || { echo "kaptyorka: usage: kaptyorka join LINK  (the new link from your team admin)" >&2; exit 2; }
   sudo "$L/installer" rejoin "$2" || exit $?
   # the SSH host `box` (as `kaptyorka ssh`, run as the person): one line, or one warning; never fails the join
-  [ "$(uname)" = Darwin ] || /usr/bin/python3 -I "$L/kap_sshconf.py" --auto
+  "$py" -I "$L/kap_sshconf.py" --auto
   exit 0 ;;
 leave)
   [ $# -eq 1 ] || { echo "kaptyorka: usage: kaptyorka leave" >&2; exit 2; }
@@ -23,21 +26,18 @@ leave)
   case "$a" in
   y|Y|yes|YES)
     # the SSH host `box` lines in ~/.ssh/config are the person's file: taken out as the person, first
-    [ "$(uname)" = Darwin ] || /usr/bin/python3 -I "$L/kap_sshconf.py" --drop-config || true
+    "$py" -I "$L/kap_sshconf.py" --drop-config || true
     exec sudo "$L/installer" remove ;;
   *) echo "Nothing changed."; exit 0 ;;
   esac ;;
 update)
   [ $# -eq 1 ] || { echo "kaptyorka: usage: kaptyorka update" >&2; exit 2; }
-  py=/usr/bin/python3
-  if [ "$(uname)" = Darwin ]; then p=$(cat "$E/python" 2>/dev/null); case "$p" in /*) [ -f "$p" ] && py=$p;; esac; fi
   exec sudo "$py" -I "$L/kap_update.py" run --now ;;
 status)
   shift; set -- list "$@" ;;
 ssh)
-  [ "$(uname)" = Darwin ] && { echo "kaptyorka ssh: not on macOS yet" >&2; exit 2; }
   shift
-  exec /usr/bin/python3 -I "$L/kap_sshconf.py" "$@" ;;
+  exec "$py" -I "$L/kap_sshconf.py" "$@" ;;
 repair)
   [ $# -eq 1 ] || { echo "kaptyorka: usage: kaptyorka repair" >&2; exit 2; }
   exec sudo "$L/installer" repair ;;

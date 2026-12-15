@@ -655,8 +655,6 @@ def ssh_key(person: str, auto: bool = False) -> None:
     person's own process), the SSH host on; the answer for the person's half on one line.
     auto (the installer, `kaptyorka join`): nothing when the person turned it off; `kaptyorka ssh`
     itself takes that mark away."""
-    if kc.MAC:
-        raise Refuse("kaptyorka ssh: not on macOS yet")
     line = sys.stdin.readline(4096)
     mark = kap_sshhost.off_mark(person)
     if auto and os.path.lexists(mark):
@@ -664,14 +662,23 @@ def ssh_key(person: str, auto: bool = False) -> None:
         return
     if not auto and os.path.lexists(mark):
         os.unlink(mark)
-    info = kap_sshhost.enable(person, line)
+    info = ssh_host().enable(person, line)
     print("KAPTYORKA-SSH " + " ".join(f"{k}={info[k]}" for k in ("port", "user", "alias", "known")), flush=True)
 
 
-def ssh_off(person: str) -> None:
+def ssh_host():
+    """The root half of the SSH host: systemd units on Linux, a LaunchDaemon on macOS."""
     if kc.MAC:
-        raise Refuse("kaptyorka ssh: not on macOS yet")
-    kap_sshhost.disable(person)
+        if __package__:
+            from . import kap_mac_ssh
+        else:
+            import kap_mac_ssh
+        return kap_mac_ssh
+    return kap_sshhost
+
+
+def ssh_off(person: str) -> None:
+    ssh_host().disable(person)
     if os.path.isdir(f"{kc.BOXES}/{person}"):   # stays off: the installer and join do not turn it on again
         kr.write_file(kap_sshhost.off_mark(person), "turned off by kaptyorka ssh --remove; kaptyorka ssh turns it on\n",
                       0o644)

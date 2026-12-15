@@ -14,6 +14,9 @@ is not seen here (stated limit), but finds no writable folder of its own in the 
 
 The session's environment is set here, not taken from the client: the box's PATH with the
 tool shims first (box-bin: claude asks the box helper, the others run box-exec), the proxy.
+macOS (`--mac PORT TMPDIR`, written by root into the box's sshd_config): the box has no loopback of
+its own, so the proxy is the box's forwarder on 127.0.0.1:PORT (kap_mac.proxy_port) and nothing
+skips it; TMPDIR is the box's own temp folder; SFTP is Apple's /usr/libexec/sftp-server.
 Installed as /usr/local/libexec/kaptyorka/ssh-gate. Standard library only.
 """
 import os
@@ -24,6 +27,8 @@ from typing import Optional, Tuple
 LIBEXEC = "/usr/local/libexec/kaptyorka"
 BOX_BIN = LIBEXEC + "/box-bin"
 SFTP_SERVER = "/usr/lib/openssh/sftp-server"
+MAC_SFTP_SERVER = "/usr/libexec/sftp-server"
+MAC_TMP_RX = re.compile(r"/private/var/lib/kap-team/kap-[a-z0-9_-]{1,28}/tmp")
 SHELL = "/bin/bash"
 CLAUDE_LINE = ("Claude desktop over SSH is not allowed in the box yet "
                "(it would pass your Claude sign-in into the box)")
@@ -48,12 +53,26 @@ def verdict(cmd: Optional[str]) -> Tuple[bool, str]:
     return True, ""
 
 
-def session_env(env) -> dict:
+def mac_args(argv) -> Optional[Tuple[int, str]]:
+    """(forwarder port, temp folder) from `--mac PORT TMPDIR`; None for anything else."""
+    if len(argv) == 3 and argv[0] == "--mac" and argv[1].isdigit() and 1024 < int(argv[1]) < 65536 \
+            and MAC_TMP_RX.fullmatch(argv[2]):
+        return int(argv[1]), argv[2]
+    return None
+
+
+def session_env(env, mac: Optional[Tuple[int, str]] = None) -> dict:
     out = {k: env[k] for k in KEEP if k in env}
-    out.update(PATH=f"{BOX_BIN}:/opt/kap-tools/bin:/usr/bin:/bin", LANG="C.UTF-8",
-               HTTPS_PROXY=PROXY, HTTP_PROXY=PROXY, ALL_PROXY=PROXY, https_proxy=PROXY, http_proxy=PROXY,
-               # loopback is the box's own network namespace: an app server's local calls skip the proxy
-               NO_PROXY="127.0.0.1,localhost,::1", no_proxy="127.0.0.1,localhost,::1")
+    if mac:   # no loopback of its own: everything goes through the box's forwarder
+        proxy = f"http://127.0.0.1:{mac[0]}"
+        out.update(PATH=f"{BOX_BIN}:/opt/kap-tools/bin:/usr/bin:/bin:/usr/sbin:/sbin", LANG="en_US.UTF-8",
+                   HTTPS_PROXY=proxy, HTTP_PROXY=proxy, ALL_PROXY=proxy, https_proxy=proxy, http_proxy=proxy,
+                   NO_PROXY="", TMPDIR=mac[1] + "/")
+    else:
+        out.update(PATH=f"{BOX_BIN}:/opt/kap-tools/bin:/usr/bin:/bin", LANG="C.UTF-8",
+                   HTTPS_PROXY=PROXY, HTTP_PROXY=PROXY, ALL_PROXY=PROXY, https_proxy=PROXY, http_proxy=PROXY,
+                   # loopback is the box's own network namespace: an app server's local calls skip the proxy
+                   NO_PROXY="127.0.0.1,localhost,::1", no_proxy="127.0.0.1,localhost,::1")
     for k in ("LANG", "LC_ALL"):
         if LANG_RX.fullmatch(env.get(k, "")):
             out[k] = env[k]
@@ -62,31 +81,36 @@ def session_env(env) -> dict:
     return out
 
 
-def plan(cmd: Optional[str], env) -> Tuple[str, list, dict]:
+def plan(cmd: Optional[str], env, mac: Optional[Tuple[int, str]] = None) -> Tuple[str, list, dict]:
     """(program, argv, env) for an allowed session."""
-    new = session_env(env)
+    new = session_env(env, mac)
     if cmd is None:
         return SHELL, ["-bash"], new
-    if cmd.strip() in ("internal-sftp", SFTP_SERVER):
-        return SFTP_SERVER, [SFTP_SERVER], new
+    sftp = MAC_SFTP_SERVER if mac else SFTP_SERVER
+    if cmd.strip() in ("internal-sftp", SFTP_SERVER, MAC_SFTP_SERVER):
+        return sftp, [sftp], new
     return SHELL, ["bash", "-c", cmd], new
 
 
-def main() -> int:
+def main(argv=()) -> int:
+    mac = mac_args(list(argv))
+    if argv and not mac:
+        print("kaptyorka: ssh-gate: bad arguments", file=sys.stderr, flush=True)
+        return 2
     cmd = os.environ.get("SSH_ORIGINAL_COMMAND")
     ok, line = verdict(cmd)
     if not ok:
         print(f"kaptyorka: {line}", file=sys.stderr, flush=True)
         return 1
-    prog, argv, env = plan(cmd, os.environ)
+    prog, args, env = plan(cmd, os.environ, mac)
     home = env.get("HOME", "")
     try:
         os.chdir(home or "/")
     except OSError:
         pass
-    os.execve(prog, argv, env)
+    os.execve(prog, args, env)
     return 127
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

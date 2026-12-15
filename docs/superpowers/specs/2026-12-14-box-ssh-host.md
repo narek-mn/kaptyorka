@@ -1,7 +1,8 @@
 # The box as an SSH host (`box`) for GUI apps (design spec, 2026-12-14)
 
 Status: Linux part built (`kap_sshhost.py`, `kap_sshgate.py`, `kap_sshconf.py`, the box helper's
-claude door; container test `tests/secure/slice-ssh.sh`). macOS: not yet (`kaptyorka ssh` says so).
+claude door; container test `tests/secure/slice-ssh.sh`). macOS built (`kap_mac_ssh.py`, section 12;
+rows in `tests/mac-box/run.sh`), NOT yet run on a real Mac: unverified until the mac-box workflow passes.
 This version takes in the security review's binding changes (no root door, a cheap pre-login step,
 openssh-server kept off port 22, app terminals, a per-app gate, server-side forwarding rules, the
 person's side, the hub path). Goal: GUI apps open a team folder through an SSH host `box`, so their
@@ -259,7 +260,7 @@ only its allow list) until a measured host list is agreed.
   `kaptyorka leave` takes the units and files away too.
 - `kaptyorka list`: one line `SSH host box: on (127.0.0.1:22417)` or `SSH host box: off (kaptyorka ssh
   turns it on)`, with the last refusal when there was one.
-- On macOS `kaptyorka ssh` prints "kaptyorka ssh: not on macOS yet".
+- macOS: the same commands, lines and opt-out (section 12 for the root half).
 - Not built: updates do not wait for SSH connections (an app keeps one open all day, which would
   hold every update back); a session ends at the box's `RuntimeMaxSec` like a chat.
 
@@ -300,11 +301,73 @@ own sign-in; no laptop login reaches the box), and that Claude desktop, VS Code 
 line. Plus: `~/.ssh/config` with a `Host *` that sets `User`/`ForwardAgent yes` still lands as
 kap-alice with no agent.
 
-## 12. macOS (later)
+## 12. macOS (as built, TEST VERSION; not yet run on a real Mac)
 
-A LaunchDaemon (`inetdCompatibility`, `Sockets` on `127.0.0.1`/`::1`, `UserName kap-alice`) running
-Apple's `sshd -i` under the box's sandbox profile (v2 10); Remote Login left as set. No own `lo`:
-`-L` to `127.0.0.1` is the host's, so the profile's port rules are the wall. Weaker, as v2 10.3.
+`kap_mac_ssh.py` (root's half); the person's half (`kap_sshconf.py`), the gate and the box-side
+claude door are the Linux ones.
+
+- **Listening.** A LaunchDaemon `com.kaptyorka.ssh.<box>` with `inetdCompatibility` (`Wait` false)
+  and `Sockets` on `127.0.0.1` and `::1` only, port picked once from 22100-22999 and kept in
+  `boxes/<box>/ssh.port`; no `RunAtLoad`. launchd accepts each connection and starts
+  `kap_mac_daemon.py ssh <box>` as root with the connection on its standard input and output; its
+  standard error is the log `/private/var/log/kaptyorka/ssh.<box>.log` (if launchd put the
+  connection there too, the root step puts the log in its place first). Remote Login (Apple's sshd
+  on port 22) is left as the person set it.
+- **The root step**, the same three things as Linux's `ssh-pre`, in the same process before the
+  hand-over: the rate limit (60 a minute per box, state in `/private/var/run/kaptyorka/ssh/<box>.state`),
+  the quick look (relay and forwarder daemons running, else `repair_before_start`; the box helper
+  started when it is not), and the full self-check (`outside_check` and one wallcheck in the box
+  profile) at most every 10 minutes. It never reads or writes descriptors 0 and 1; whatever it
+  starts gets `/dev/null` or a pipe. A refusal exits, the connection closes, the reason goes to
+  `<box>.last` for `kaptyorka list`.
+- **The hand-over.** Then it becomes the box user (its own group first, then the share group, as
+  `kap_mac.popen_box`), and execs `sandbox-exec -f boxes/<box>/box.sb /usr/sbin/sshd -i -e -f
+  boxes/<box>/sshd_config` with a box environment. The sshd_config is Linux's, but `ForceCommand`
+  is `<kaptyorka's Python> -I ssh-gate --mac <forwarder port> <box temp folder>` (sshd gives a session
+  no environment of its own): the gate sets the proxy to the box's forwarder, `NO_PROXY` empty,
+  `TMPDIR`, and runs Apple's `/usr/libexec/sftp-server` for SFTP. The tool shims in `box-bin` run
+  under kaptyorka's Python. The box profile gains one writable folder, `~/.orca-remote` (`kc.APP_DIRS`).
+- **The network wall.** A Mac has no box-only loopback, so the box profile and pf are the wall:
+  sshd's `-L` connects are made by the box user inside the box profile, which reaches on loopback
+  only the box's forwarder port and its OpenCode port, and pf drops every other TCP/UDP packet of
+  the box user. So `-L` reaches only ports the box owns, never the person's or another user's
+  loopback services; nothing on loopback is opened for SSH. `-R`, `-D` out, agent, X11, tun and the
+  pty are refused by sshd_config as on Linux.
+- **claude over SSH.** The box helper holds the Claude token on a Mac too (enter's or the root
+  step's `start_helper` hands it over on a descriptor), so the door is the Linux one: a socket in
+  the box's runtime folder (`/private/var/run/kapbox/<box>/claude.sock`, which the profile lets the
+  box bind), the client's folder by `F_GETPATH`, box-exec under kaptyorka's Python. No new root
+  process reads box input. The helper stays up while an SSH connection is open: the profile hides
+  every process outside its own sandbox (even the box's sshd), so it counts the established
+  connections to the SSH port from `netstat` instead.
+- **Opt-out, list, remove.** As Linux: `ssh.off`, `kaptyorka list` shows `SSH host box: on/off`,
+  `kaptyorka ssh --remove` boots the daemon out, ends the box's sshd processes and removes the
+  files; the installer's remove does the same; `kaptyorka leave` takes the block out as the person.
+
+Weaker than Linux, stated plainly:
+
+1. **Not run yet.** Nothing of this has run on a Mac: Apple's sshd (OpenSSH 9.8+ on macOS 15+,
+   which re-execs `/usr/libexec/sshd-session` and sandboxes its pre-login child with its own
+   Seatbelt call) may not run inside the box profile at all (a sandbox inside a sandbox), or may
+   need rules the profile lacks. The mac-box rows `SSH-*` measure it; until they pass this is a
+   design, not a wall.
+2. **No own loopback.** On Linux `-L` reaches a whole private loopback; on a Mac only the
+   forwarder and the OpenCode port. An app server that listens on another port in the box (Orca's,
+   UNVERIFIED, test O-1) cannot be reached with `-L` until a fixed per-box range is measured and
+   added to both the profile and pf. Opening loopback is not an option.
+3. **One profile for sshd and the session.** sshd's pre-login parsing runs as the box user inside
+   the box profile, as on Linux, but the profile is the box's chat profile (Seatbelt, which Apple
+   does not document), not a namespace and seccomp.
+4. **The self-check runs every 10 minutes, not per connection**, and wallcheck does not run in
+   the session itself (as on Linux). Between checks a broken wall is found at the next chat start
+   or check.
+5. **Apple's SSH access list.** If the person limited Remote Login to some users, Apple's sshd
+   may refuse the box user (its `com.apple.access_ssh` check); kaptyorka does not add the box user
+   there (that would open port 22 to it). UNVERIFIED.
+6. **The helper's count** comes from `netstat`: another local user's connection to the port also
+   keeps the helper up (harmless: it only delays its idle end).
+7. A session's shell (`/bin/zsh -c`) reads `/etc/zshenv`, whose kaptyorka hook sources a file the
+   profile denies: the session may print one error line (row `SSH-STDERR` records it).
 
 ## 13. Decisions
 
