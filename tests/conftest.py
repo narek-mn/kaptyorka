@@ -84,7 +84,9 @@ def pytest_unconfigure(config):
 
 # Commands that touch the real machine: services, the pipx install, agent tools.
 FENCED = {"nvidia-smi", "systemctl", "launchctl", "loginctl", "systemd-run", "pipx",
-          "claude", "codex", "opencode", "cursor"}
+          "claude", "codex", "opencode", "cursor", "sudo"}
+# A real box may be installed on the dev machine: no test may run anything there.
+REAL_BOX = ("/usr/local/libexec/kaptyorka", "/etc/kaptyorka", "/private/etc/kaptyorka")
 
 
 @pytest.fixture(autouse=True)
@@ -116,6 +118,9 @@ def fence_real_commands(request, monkeypatch):
         name = os.path.basename(os.fsdecode(argv[0])) if argv else ""
         if name in FENCED:
             pytest.fail(f"test tried to run the real `{name}` ({argv!r}); inject a fake `run`",
+                        pytrace=False)
+        if any(r in os.fsdecode(x) for x in argv for r in REAL_BOX):
+            pytest.fail(f"test tried to touch the real installed box ({argv!r}); use a temp path",
                         pytrace=False)
         real_init(self, args, *a, **kw)
 
