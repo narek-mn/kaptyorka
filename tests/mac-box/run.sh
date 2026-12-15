@@ -156,8 +156,10 @@ with zipfile.ZipFile(f"{rb}/good/{r.INSTALLER}", "w") as z:
     z.write(f"{rb}/main.py", "__main__.py")
 data = open(f"{rb}/good/{r.INSTALLER}", "rb").read()
 open(f"{rb}/good/{r.MANIFEST}", "w").write(r.manifest_text("50.0.1", hashlib.sha256(data).hexdigest()))
-t = open(readme).read(); t = t[t.index("**3. Get the installer, check its signature"):]
-open(f"{rb}/block.txt", "w").write(re.search(r"```bash\n(.*?)```", t, re.S).group(1))
+# the by-hand block of the personal install (step 3): the one that starts with the link line
+blocks = [b for b in re.findall(r"```bash\n(.*?)```", open(readme).read(), re.S) if b.startswith("LINK='<link>'")]
+assert len(blocks) == 1, "README: %d by-hand install blocks" % len(blocks)
+open(f"{rb}/block.txt", "w").write(blocks[0])
 EOF
 lim 30 ssh-keygen -q -Y sign -f "$RB/key" -n kaptyorka-release "$RB/good/release.manifest" </dev/null >>"$LOG" 2>&1
 cp "$RB/good/"* "$RB/tampered/"; printf '\0' >>"$RB/tampered/kaptyorka-secure-setup.pyz"
@@ -414,8 +416,8 @@ check LIST-SELF-CHECK "all walls in place" "$(has "$o" "Self-check: all walls in
 echo "== the SSH host box (kap_mac_ssh): set up by the install, real ssh and sftp as the person"
 # launchd holds the port on loopback; each connection: the root step (rate limit, quick look, the 10-minute
 # self-check), then Apple's sshd -i as the box user in the box profile. Measured here: does Apple's sshd
-# (OpenSSH 9.8+, sshd-session, its own sandbox) run inside the box profile at all, and what the box profile
-# lets -L reach.
+# (OpenSSH 9.8+, sshd-session, its own sandbox) run inside the box profile at all (SSH-DIAG-*), and what
+# the box profile lets -L reach.
 step ssh-facts 60
 rec META-SSHD "recorded" "$(lim 10 /usr/sbin/sshd -V 2>&1 | head -1) session=$(ls /usr/libexec/sshd-session 2>&1)" INFO
 SP=$(cat "/etc/kaptyorka/boxes/$P/ssh.port" 2>/dev/null)
@@ -434,13 +436,35 @@ o=$(as_person "kaptyorka list" 180); log "list with ssh" "$o"
 check SSH-LIST-ON "kaptyorka list: SSH host box on" "$(has "$o" "SSH host box: on (127.0.0.1:$SP)" && echo 0 || echo 1)" \
   "$(printf '%s' "$o" | grep 'SSH host')"
 SO="-o BatchMode=yes -o ConnectTimeout=15"
-step ssh-exec 120
+step ssh-exec 300
 t0=$(/usr/bin/perl -MTime::HiRes=time -e 'printf "%d", time*1000')
 o=$(as_person "ssh $SO box 'id -un; pwd; echo \$HTTPS_PROXY \$PATH'" 90); rc=$?
 t1=$(/usr/bin/perl -MTime::HiRes=time -e 'printf "%d", time*1000')
 log "ssh box (first)" "$o"; log "the daemon's log" "$(tail -40 "/private/var/log/kaptyorka/ssh.$P.log" 2>&1)"
 check SSH-EXEC "ssh box: a session as the box user, the gate's environment" \
   "$([ $rc = 0 ] && has "$o" "$B" && has "$o" "box-bin" && echo 0 || echo 1)" "rc=$rc $o"
+# Why a connection fails, measured (run 1: Apple's sshd fails at "ssh_sandbox_child: sandbox_init: Operation
+# not permitted [preauth]": its pre-auth child applies its own Seatbelt profile, inside the box profile).
+# SSH-DIAG-NEST: can any process inside a profile apply a second one, even when both allow everything?
+# If not, no rule in the box profile can let sshd run inside it.
+o=$(lim 20 /usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true 2>&1); rc=$?
+rec SSH-DIAG-NEST "recorded: a second profile inside an allow-all one (rc=0: nesting works)" "rc=$rc $o" INFO
+# SSH-DIAG-OUTSIDE: the same sshd -i, config and key as the daemon, as the box user but with no profile around
+# it (the connection through ProxyCommand, root's ssh client, DEBUG3 to its own log): does Apple's sshd
+# run as a non-root user at all, and how far does a session get? CI only; the product never runs it so.
+DL=/private/tmp/kapci-sshd-outside.log; rm -f "$DL"; touch "$DL"; chmod 666 "$DL"
+o=$(lim 60 /usr/bin/ssh -F /dev/null -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+  -o IdentitiesOnly=yes -o IdentityAgent=none -i "$PH/.ssh/kaptyorka_box" \
+  -o ProxyCommand="sudo -n -u $B /usr/sbin/sshd -i -f /etc/kaptyorka/boxes/$P/sshd_config -o LogLevel=DEBUG3 -E $DL" \
+  "$B@box" 'id -un; echo OUTSIDE-SESSION-RAN' </dev/null 2>&1); rc=$?
+rec SSH-DIAG-OUTSIDE "recorded: sshd -i as the box user with no profile around it" "rc=$rc $o" INFO
+log "sshd -i outside the profile: the client" "rc=$rc $o"
+log "sshd -i outside the profile: its DEBUG3 log" "$(grep -Ev '^debug3: (receive packet|send packet|ssh_msg)' "$DL" | tail -80; rm -f "$DL")"
+rec SSH-DIAG-SHELL "recorded: the box user's login shell (sshd runs ForceCommand through it)" "$(dscl . -read "/Users/$B" UserShell 2>&1)" INFO
+log "Seatbelt denials of sshd and sshd-session (last 5 minutes)" \
+  "$(lim 60 log show --last 5m --style compact --predicate 'eventMessage CONTAINS[c] "sshd" AND (eventMessage CONTAINS[c] "deny" OR eventMessage CONTAINS[c] "sandbox")' 2>&1 | tail -60)"
+log "launchd about the ssh daemon (last 5 minutes)" \
+  "$(lim 60 log show --last 5m --style compact --predicate "process == \"launchd\" AND eventMessage CONTAINS \"com.kaptyorka.ssh.$P\"" 2>&1 | tail -30)"
 rec SSH-TIME-COLD "recorded (ms, the first connection: the self-check runs)" "$((t1 - t0))" INFO
 t0=$(/usr/bin/perl -MTime::HiRes=time -e 'printf "%d", time*1000')
 as_person "ssh $SO box true" 60 >/dev/null; rc=$?
