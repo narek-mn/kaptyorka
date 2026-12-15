@@ -242,8 +242,20 @@ only its allow list) until a measured host list is agreed.
   prints at most five lines: add host `box` in Orca and the Codex app and open
   `/srv/team/<you>/<folder>`; the two Orca settings to turn off; what is not allowed; how to undo.
   Safe to rerun (same port, one block).
+- **Automatic** (built after 0.13.0): the installer (at the end of `install`) and `kaptyorka join`
+  (after `installer rejoin`) run `kap_sshconf.py --auto` **as the person**: the installer starts it
+  with her uid, groups and `HOME` and a clean environment, join from her own shell, so root still
+  never writes in her home. It does what `kaptyorka ssh` does through `sudo -n hubchat-root ssh-key
+  --auto` and says one line, `Apps (Orca, Codex): add SSH host  box`, only when it wrote the block;
+  a rerun (same port, one block) says nothing. Any failure (apt offline, sudo refused, a symlinked
+  `~/.ssh/config`, found before root turns anything on, no `ssh-keygen`) is one warning line
+  `warning: the SSH host box was not set up (...); later:  kaptyorka ssh`, and the install or join
+  exits 0. Repair and the auto-update do not add the host; they only rewrite its units when it is on.
 - `kaptyorka ssh --remove`: `hubchat-root ssh-off` (socket off, connections ended, units and the
-  box's SSH files gone), then the block out of `~/.ssh/config`. The key file and the package stay.
+  box's SSH files gone, then root's mark `/etc/kaptyorka/boxes/<box>/ssh.off`), then the block out of
+  `~/.ssh/config`. The key file and the package stay. While the mark is there, `ssh-key --auto`
+  answers `KAPTYORKA-SSH off` and changes nothing, so the install, join, repair and updates leave
+  the host off; `kaptyorka ssh` by hand takes the mark away. `leave` removes the box's folder, mark too.
   `kaptyorka leave` takes the units and files away too.
 - `kaptyorka list`: one line `SSH host box: on (127.0.0.1:22417)` or `SSH host box: off (kaptyorka ssh
   turns it on)`, with the last refusal when there was one.

@@ -650,12 +650,20 @@ def token_rotate(person: str) -> None:
            "  No Claude chat was running.", *kc.REVOKE_CLAUDE_TOKEN)
 
 
-def ssh_key(person: str) -> None:
+def ssh_key(person: str, auto: bool = False) -> None:
     """`kaptyorka ssh`'s root half: one ssh-ed25519 public line on standard input (made by the
-    person's own process), the SSH host on; the answer for the person's half on one line."""
+    person's own process), the SSH host on; the answer for the person's half on one line.
+    auto (the installer, `kaptyorka join`): nothing when the person turned it off; `kaptyorka ssh`
+    itself takes that mark away."""
     if kc.MAC:
         raise Refuse("kaptyorka ssh: not on macOS yet")
     line = sys.stdin.readline(4096)
+    mark = kap_sshhost.off_mark(person)
+    if auto and os.path.lexists(mark):
+        print("KAPTYORKA-SSH off", flush=True)
+        return
+    if not auto and os.path.lexists(mark):
+        os.unlink(mark)
     info = kap_sshhost.enable(person, line)
     print("KAPTYORKA-SSH " + " ".join(f"{k}={info[k]}" for k in ("port", "user", "alias", "known")), flush=True)
 
@@ -664,6 +672,9 @@ def ssh_off(person: str) -> None:
     if kc.MAC:
         raise Refuse("kaptyorka ssh: not on macOS yet")
     kap_sshhost.disable(person)
+    if os.path.isdir(f"{kc.BOXES}/{person}"):   # stays off: the installer and join do not turn it on again
+        kr.write_file(kap_sshhost.off_mark(person), "turned off by kaptyorka ssh --remove; kaptyorka ssh turns it on\n",
+                      0o644)
 
 
 def scan_secrets_path(path: str):
@@ -701,6 +712,9 @@ def main(argv) -> int:
         except BlockingIOError:
             raise Refuse("kaptyorka is installing its own update right now: try again in a few minutes")
         cmd, rest = argv[0], argv[1:]
+        auto = cmd == "ssh-key" and rest == ["--auto"]   # the installer's and join's (kap_sshconf.py --auto)
+        if auto:
+            rest = []
         opts = {"--name": "", "--separate": False, "--yes": False, "--force": False, "-v": False}
         pos = []
         while rest:
@@ -725,7 +739,7 @@ def main(argv) -> int:
         elif cmd == "list" and not pos and not any(v for k, v in opts.items() if k != "-v"):
             list_all(person, opts["-v"])
         elif cmd == "ssh-key" and not pos and not any(opts.values()):
-            ssh_key(person)
+            ssh_key(person, auto)
         elif cmd == "ssh-off" and not pos and not any(opts.values()):
             ssh_off(person)
         elif cmd in ("join", "leave", "page", "repair", "ssh"):

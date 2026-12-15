@@ -381,3 +381,131 @@ def test_drop_config_takes_only_the_block_out_and_leave_runs_it_first(tmp_path, 
     shim = open(os.path.join(os.path.dirname(__file__), "..", "src", "kaptyorka", "secure", "files", "kaptyorka")).read()
     leave = shim[shim.index("\nleave)"):shim.index("\nupdate)")]
     assert leave.index("kap_sshconf.py\" --drop-config") < leave.index("installer\" remove")
+
+
+# ---------------------------------------------------------------------------- automatic setup (installer, join)
+
+ANSWER = ("KAPTYORKA-SSH port=22417 user=kap-alice alias=kaptyorka-box-alice "
+          "known=/etc/kaptyorka/boxes/alice/ssh_known_hosts\n")
+
+
+def fake_run(calls, answer=ANSWER, rc=0, keygen=True):
+    """A stand-in for subprocess.run: ssh-keygen makes the key; sudo answers `answer`."""
+    def run(cmd, **kw):
+        calls.append(cmd)
+        if cmd[0] == "ssh-keygen":
+            if not keygen:
+                raise FileNotFoundError(2, "No such file or directory", "ssh-keygen")
+            path = cmd[cmd.index("-f") + 1]
+            open(path, "w").write("PRIVATE")
+            open(path + ".pub", "w").write(PUB + "\n")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        assert cmd[:2] == ["sudo", "-n"] and kw.get("input") == PUB + "\n"
+        return subprocess.CompletedProcess(cmd, rc, answer if rc == 0 else "",
+                                           "" if rc == 0 else "sudo: a password is required")
+    return run
+
+
+def test_auto_sets_up_once_then_says_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(sc, "BOXES", str(tmp_path / "boxes"))
+    calls = []
+    assert sc.auto(str(tmp_path), "alice", run=fake_run(calls)) == sc.AUTO_LINE == "Apps (Orca, Codex): add SSH host  box"
+    assert calls[-1][-2:] == ["ssh-key", "--auto"]
+    assert sc.auto(str(tmp_path), "alice", run=fake_run(calls)) == ""   # a rerun: same port, one block, no line
+    assert (tmp_path / ".ssh" / "config").read_text().count("Host box") == 1
+
+
+def test_auto_stays_off_after_remove(tmp_path, monkeypatch):
+    """Root's answer `off` (its mark, after `kaptyorka ssh --remove`): no block. The mark readable
+    here too: not even a key is made."""
+    monkeypatch.setattr(sc, "BOXES", str(tmp_path / "boxes"))
+    calls = []
+    assert sc.auto(str(tmp_path), "alice", run=fake_run(calls, answer="KAPTYORKA-SSH off\n")) == ""
+    assert not (tmp_path / ".ssh" / "config").exists()
+    (tmp_path / "boxes" / "alice").mkdir(parents=True)
+    (tmp_path / "boxes" / "alice" / "ssh.off").write_text("off\n")
+    calls.clear()
+    assert sc.auto(str(tmp_path / "h2"), "alice", run=fake_run(calls)) == "" and calls == []
+
+
+def test_auto_refuses_a_symlinked_config_before_root_turns_anything_on(tmp_path, monkeypatch):
+    monkeypatch.setattr(sc, "BOXES", str(tmp_path / "boxes"))
+    (tmp_path / ".ssh").mkdir()
+    (tmp_path / "dot").write_text("Host x\n")
+    (tmp_path / ".ssh" / "config").symlink_to(tmp_path / "dot")
+    calls = []
+    with pytest.raises(sc.Refuse, match="symlink"):
+        sc.auto(str(tmp_path), "alice", run=fake_run(calls))
+    assert calls == []
+
+
+@pytest.mark.parametrize("case", ["sudo-refused", "no-ssh-keygen", "symlink", "root-refused"])
+def test_auto_main_any_failure_is_one_warning_line_and_exit_0(tmp_path, monkeypatch, capsys, case):
+    monkeypatch.setattr(sc, "BOXES", str(tmp_path / "boxes"))
+    monkeypatch.setattr(sc.sys, "platform", "linux")
+    monkeypatch.setattr(sc.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(sc.pwd, "getpwuid", lambda uid: type("P", (), {"pw_dir": str(tmp_path), "pw_name": "alice"})())
+    calls = []
+    run = fake_run(calls, rc=1 if case == "sudo-refused" else 0, keygen=case != "no-ssh-keygen")
+    if case == "root-refused":   # apt offline: root's refusal, several lines
+        run = lambda cmd, **kw: (subprocess.CompletedProcess(cmd, 2, "", "kaptyorka: installing openssh-server "
+                                                             "failed: E: offline\nmore\n") if cmd[0] == "sudo"
+                                 else fake_run(calls)(cmd, **kw))
+    if case == "symlink":
+        (tmp_path / ".ssh").mkdir()
+        (tmp_path / ".ssh" / "config").symlink_to(tmp_path / "nowhere")
+    monkeypatch.setattr(sc.subprocess, "run", run)
+    assert sc.main(["--auto"]) == 0
+    out = capsys.readouterr()
+    assert out.out == "" and len(out.err.splitlines()) == 1
+    assert out.err.startswith("warning: the SSH host box was not set up (") and "kaptyorka ssh" in out.err
+    assert {"sudo-refused": "password is required", "no-ssh-keygen": "ssh-keygen is missing",
+            "symlink": "symlink", "root-refused": "openssh-server failed"}[case] in out.err
+
+
+def test_hubchat_ssh_key_auto_keeps_the_persons_off(tmp_path, monkeypatch, capsys):
+    from kaptyorka.secure import kap_hubchat as hc
+    monkeypatch.setattr(hc.kc, "BOXES", str(tmp_path))
+    monkeypatch.setattr(hc.kc, "MAC", False)
+    (tmp_path / "alice").mkdir()
+    on = []
+    monkeypatch.setattr(hc.kap_sshhost, "enable", lambda p, line: on.append(p) or
+                        {"port": "22417", "user": "kap-alice", "alias": "a", "known": "k"})
+    monkeypatch.setattr(hc.kap_sshhost, "disable", lambda box: True)
+    monkeypatch.setattr(hc.sys, "stdin", type("I", (), {"readline": lambda self, n: PUB + "\n"})())
+    mark = tmp_path / "alice" / "ssh.off"
+    hc.ssh_off("alice")
+    assert mark.exists()
+    hc.ssh_key("alice", auto=True)   # the installer, join: stays off
+    assert on == [] and capsys.readouterr().out.strip() == "KAPTYORKA-SSH off"
+    hc.ssh_key("alice")              # kaptyorka ssh: on again, the mark gone
+    assert on == ["alice"] and not mark.exists()
+    hc.ssh_key("alice", auto=True)
+    assert on == ["alice", "alice"]
+
+
+def test_installer_runs_the_ssh_step_as_the_person(monkeypatch):
+    got = {}
+
+    def run(cmd, **kw):
+        got.update(kw, cmd=cmd)
+        return subprocess.CompletedProcess(cmd, 0, "Apps (Orca, Codex): add SSH host  box\n", "")
+    pw = type("P", (), {"pw_uid": 1234, "pw_gid": 1235, "pw_dir": "/home/alice"})()
+    monkeypatch.setattr(setup.pwd, "getpwnam", lambda n: pw)
+    monkeypatch.setattr(setup.os, "getgrouplist", lambda n, g: [1235, 27])
+    assert setup.ssh_step("alice", run=run) == ["Apps (Orca, Codex): add SSH host  box"]
+    assert got["cmd"][-2:] == [f"{kc.LIBEXEC}/kap_sshconf.py", "--auto"]
+    assert (got["user"], got["group"], got["extra_groups"]) == (1234, 1235, [1235, 27])
+    assert got["env"]["HOME"] == "/home/alice" and got["env"]["USER"] == "alice" and "SUDO_USER" not in got["env"]
+
+    def boom(cmd, **kw):
+        raise subprocess.TimeoutExpired(cmd, 1)
+    out = setup.ssh_step("alice", run=boom)
+    assert len(out) == 1 and out[0].startswith("warning: the SSH host box was not set up")
+
+
+def test_join_sets_the_host_up_as_the_person_after_the_installer():
+    shim = open(os.path.join(os.path.dirname(__file__), "..", "src", "kaptyorka", "secure", "files", "kaptyorka")).read()
+    join = shim[shim.index("\njoin)"):shim.index("\nleave)")]
+    assert join.index("installer\" rejoin") < join.index("kap_sshconf.py\" --auto")
+    assert "|| exit $?" in join and join.rstrip().endswith("exit 0 ;;")

@@ -50,7 +50,7 @@ if [ "${1:-}" != "--inner" ]; then
   [ "${1:-}" = "--reuse" ] && X systemd-run --quiet --pipe --wait --collect -p RuntimeMaxSec=85 \
     /usr/bin/python3 -I /root/bundle/kaptyorka/secure/kap_setup.py repair | tail -1
   for p in ${PHASES:-$ALL_PHASES}; do echo "== phase $p"
-    case $p in setup|on) phase "$p" 600;; rate) phase "$p" 480;; *) phase "$p" 240;; esac
+    case $p in setup|on|install) phase "$p" 600;; rate) phase "$p" 480;; *) phase "$p" 240;; esac
   done
   timeout -k 5 90 docker cp "$C":/root/results.tsv "$HERE/slice-ssh-results.tsv" >/dev/null
   X bash -c 'cut -f2 /root/results.tsv | sort | uniq -c'
@@ -200,17 +200,25 @@ EOF
   ;;
 
 install)
-  TL=200 t "I-0 installer, personal mode" "rc 0, self-check passes" 're:^rc=0 .*Self-check: all walls in place' \
-    "$SETUP install --personal --person alice --hub-ip 10.77.0.1 --hub-port 8443 --hub-sha256 $(printf 'a%.0s' $(seq 64)) --name box-1 --device-token-file /root/devtok --claude-token-file /root/claudetok --runtime-max 60s --tools-from /root/tools --tools none"
+  # the installer sets the SSH host up as alice (kap_sshconf.py --auto): openssh-server installed with its service off,
+  # her key and her ~/.ssh/config block; of all that it says one line
+  TL=500 t "I-0 installer, personal mode: self-check passes; the SSH host box set up, one line about it" \
+    "rc 0, self-check passes, one SSH line" 're:^rc=0 .*Self-check: all walls in place.*Apps \(Orca, Codex\): add SSH host  box.* sshlines=1$' \
+    "o=\$($SETUP install --personal --person alice --hub-ip 10.77.0.1 --hub-port 8443 --hub-sha256 $(printf 'a%.0s' $(seq 64)) --name box-1 --device-token-file /root/devtok --claude-token-file /root/claudetok --runtime-max 60s --tools-from /root/tools --tools none 2>&1); r=\$?; echo \"\$o sshlines=\$(printf '%s\n' \"\$o\" | grep -cE 'SSH host|OpenSSH')\"; exit \$r"
+  t "I-auto after the install: alice's key and block, the socket on loopback, list says on" "key alice 600; block first; listening; on" \
+    're:^rc=0 600 alice first=# kaptyorka box begin +listen=[12] .*SSH host box: on \(127\.0\.0\.1:22[1-9][0-9][0-9]\)' \
+    "stat -c '%a %U' /home/alice/.ssh/kaptyorka_box | tr '\n' ' '; echo -n \"first=\$(head -1 /home/alice/.ssh/config | cut -c1-22) \"; echo -n \"listen=\$(ss -Hltn \"sport = :\$(cat /etc/kaptyorka/boxes/alice/ssh.port)\" | wc -l) \"; asal 'kaptyorka list' | grep 'SSH host'"
+  t "I-auto2 the automatic step again (as join runs it): nothing said, same port, one block" "rc 0, silent, same, 1" \
+    're:^rc=0 out= port=same blocks=1$' \
+    "p=\$(cat /etc/kaptyorka/boxes/alice/ssh.port); o=\$(asal '/usr/bin/python3 -I $L/kap_sshconf.py --auto'); r=\$?; echo \"out=\$o port=\$([ \"\$p\" = \"\$(cat /etc/kaptyorka/boxes/alice/ssh.port)\" ] && echo same) blocks=\$(grep -c '^Host box' /home/alice/.ssh/config)\"; exit \$r"
   t "I-add proj-a is a team folder" "now a team folder" 're:proj-a is now a team folder' "asal 'kaptyorka add ~/team/proj-a'"
   t "I-shims the box's tool shims and the SSH programs are root's" "755 root x7" \
     're:^rc=0 (755 root ){7}$' "stat -c '%a %U' $L/box-bin/claude $L/box-bin/codex $L/box-bin/kimi $L/ssh-gate $L/ssh-pre $L/kap_sshhost.py $L/kap_sshconf.py | sed 's/^644/755/' | tr '\n' ' '"
-  t "I-off before kaptyorka ssh, list says the SSH host is off" "off" 're:SSH host box: off' "asal 'kaptyorka list'"
   ;;
 
 on)
-  TL=500 t "ON-1 kaptyorka ssh as alice: key, root half (installs openssh-server, service off), config block; at most 5 lines" \
-    "rc 0; the done lines" 're:^rc=0 Installing the OpenSSH server program .*SSH host `box` is on: .*terminalAllowOsc52Clipboard.*allowRemoteCliControl.* lines=5$' \
+  TL=500 t "ON-1 kaptyorka ssh as alice (after the installer set it up): the done lines with the two Orca settings; at most 5 lines" \
+    "rc 0; the done lines" 're:^rc=0 SSH host `box` is on: .*terminalAllowOsc52Clipboard.*allowRemoteCliControl.* lines=4$' \
     "o=\$(asal 'kaptyorka ssh'); r=\$?; echo \"\$o lines=\$(printf '%s\n' \"\$o\" | wc -l)\"; exit \$r"
   t "ON-22 nothing listens on port 22 after the install; the package's ssh units are masked; policy-rc.d as before (docker's own); marker" \
     "22= masked masked policy-as-before mark" 're:^rc=0 22= masked masked policy-as-before mark$' \
@@ -334,9 +342,22 @@ off)
   t "OFF-1 kaptyorka ssh --remove: off, block out of ~/.ssh/config, key kept" "off; 0 blocks; key" \
     're:^rc=0 SSH host `box` is off and its lines are out of ~/.ssh/config\. .* blocks=0 key$' \
     "asal 'kaptyorka ssh --remove' | tr '\n' ' '; echo -n \" blocks=\$(grep -c '^Host box' /home/alice/.ssh/config)\"; [ -e /home/alice/.ssh/kaptyorka_box ] && echo ' key'"
-  t "OFF-2 after --remove: no listener, no units, no files; ssh box fails; list says off" "all gone" \
-    're:^rc=0 listen= units=0 files=0 ssh=255 .*SSH host box: off' \
-    "echo -n \"listen=\$(ss -Hltn | grep -c ':22[1-9][0-9][0-9] ')\" | sed 's/=0\$/=/'; echo -n \" units=\$(ls /etc/systemd/system | grep -c kapbox-alice-ssh)\"; echo -n \" files=\$(ls /etc/kaptyorka/boxes/alice | grep -cE 'ssh|authorized')\"; asal '$S -p 22100 kap-alice@127.0.0.1 true' >/dev/null 2>&1; echo -n \" ssh=\$? \"; asal 'kaptyorka list' | grep 'SSH host'"
+  t "OFF-2 after --remove: no listener, no units, no files but root's off mark; ssh box fails; list says off" "all gone" \
+    're:^rc=0 listen= units=0 files=0 mark=root ssh=255 .*SSH host box: off' \
+    "echo -n \"listen=\$(ss -Hltn | grep -c ':22[1-9][0-9][0-9] ')\" | sed 's/=0\$/=/'; echo -n \" units=\$(ls /etc/systemd/system | grep -c kapbox-alice-ssh)\"; echo -n \" files=\$(ls /etc/kaptyorka/boxes/alice | grep -vx ssh.off | grep -cE 'ssh|authorized')\"; echo -n \" mark=\$(stat -c %U /etc/kaptyorka/boxes/alice/ssh.off)\"; asal '$S -p 22100 kap-alice@127.0.0.1 true' >/dev/null 2>&1; echo -n \" ssh=\$? \"; asal 'kaptyorka list' | grep 'SSH host'"
+  # kaptyorka join: the installer's rejoin stubbed (no hub here); the stub passes sudo -n (the SSH step's) to the real sudo
+  mkdir -p /tmp/fsudo2 && chmod 777 /tmp/fsudo2 && printf '#!/bin/sh\n[ "$1" = -n ] && exec /usr/bin/sudo "$@"\necho "$*" > /tmp/fsudo2/args\n' > /tmp/fsudo2/sudo && chmod 755 /tmp/fsudo2/sudo
+  TL=150 t "OFF-stick the choice sticks: a repair, kaptyorka join and the automatic step leave the host off and say nothing about it" \
+    "off; no block; no SSH line" 're:^rc=0 repair=0 join=0 joinssh=0 auto= listen= blocks=0 .*SSH host box: off' \
+    "$SETUP repair >/dev/null 2>&1; echo -n \"repair=\$? \"; o=\$(asal 'PATH=/tmp/fsudo2:\$PATH kaptyorka join https://hub.test:8443/i/x'); echo -n \"join=\$? joinssh=\$(printf '%s' \"\$o\" | grep -ci ssh) \"; echo -n \"auto=\$(asal '/usr/bin/python3 -I $L/kap_sshconf.py --auto') \"; echo -n \"listen=\$(ss -Hltn | grep -c ':22[1-9][0-9][0-9] ')\" | sed 's/=0\$/=/'; echo -n \" blocks=\$(grep -c '^Host box' /home/alice/.ssh/config) \"; asal 'kaptyorka list' | grep 'SSH host'"
+  t "OFF-again kaptyorka ssh by hand turns it on again and takes root's mark away" "on; no mark" \
+    're:^rc=0 SSH host `box` is on.* mark=none on$' \
+    "asal 'kaptyorka ssh' | head -1 | tr '\n' ' '; echo -n \" mark=\$([ -e /etc/kaptyorka/boxes/alice/ssh.off ] && echo yes || echo none) \"; asal 'kaptyorka list' | grep -o 'SSH host box: on'| cut -d' ' -f4"
+  # a sudo that refuses (no rule, a password asked): the automatic step warns on one line, exits 0
+  mkdir -p /tmp/fsudo3 && chmod 777 /tmp/fsudo3 && printf '#!/bin/sh\necho "sudo: a password is required" >&2\nexit 1\n' > /tmp/fsudo3/sudo && chmod 755 /tmp/fsudo3/sudo
+  t "OFF-warn sudo refused: the automatic step says one warning line and exits 0" "rc 0, one line" \
+    're:^rc=0 warning: the SSH host box was not set up \(sudo: a password is required\); later:  kaptyorka ssh lines=1$' \
+    "o=\$(asal 'PATH=/tmp/fsudo3:\$PATH /usr/bin/python3 -I $L/kap_sshconf.py --auto'); r=\$?; echo \"\$o lines=\$(printf '%s\n' \"\$o\" | wc -l)\"; exit \$r"
   t "OFF-22 still nothing on port 22" "empty" 're:^rc=0 22=$' "echo \"22=\$(ss -Hltn 'sport = :22')\""
   # kaptyorka leave: the block goes as the person, before `sudo installer remove` (sudo stubbed here,
   # so the box stays for the rows above; the stub records what leave asked root to do)

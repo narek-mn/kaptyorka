@@ -75,6 +75,12 @@ def files(box: str) -> Dict[str, str]:
             "hostkey": f"{d}/ssh_host_ed25519_key", "known": f"{d}/ssh_known_hosts"}
 
 
+def off_mark(box: str) -> str:
+    """The person turned the host off (`kaptyorka ssh --remove`): the installer and `kaptyorka
+    join` (hubchat-root ssh-key --auto) leave it off; `kaptyorka ssh` takes the mark away."""
+    return f"{kc.BOXES}/{kc.check_box(box)}/ssh.off"
+
+
 def alias(box: str) -> str:
     return f"kaptyorka-box-{kc.check_box(box)}"
 

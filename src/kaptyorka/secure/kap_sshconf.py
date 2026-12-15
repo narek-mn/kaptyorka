@@ -8,6 +8,10 @@ runs as the person, never as root, so root never writes in the person's home.
                            input); then a marked `Host box` block at the top of ~/.ssh/config
   kaptyorka ssh --remove   root turns it off (hubchat-root ssh-off); the block goes; the key stays
   kaptyorka ssh --drop-config   only the block goes (`kaptyorka leave` runs it before the uninstall)
+  kap_sshconf.py --auto    what `kaptyorka ssh` does, run as the person by the installer and by
+                           `kaptyorka join`: one line when it set the host up, nothing on a rerun
+                           or after `kaptyorka ssh --remove` (root keeps that choice), one warning
+                           line and exit 0 on any failure (the install goes on)
 
 ~/.ssh/config: the block goes first, as ssh takes the first value it finds (a later `Host *` with
 ForwardAgent yes cannot win), and ends with `Host *`, so lines that were at the top of the file
@@ -24,6 +28,7 @@ import sys
 from typing import Dict, Optional
 
 LIBEXEC = "/usr/local/libexec/kaptyorka"
+BOXES = "/etc/kaptyorka/boxes"
 KEY = "kaptyorka_box"
 HOST = "box"
 BEGIN = "# kaptyorka box begin (written by `kaptyorka ssh`; `kaptyorka ssh --remove` takes it out)"
@@ -183,8 +188,11 @@ def make_key(home: str, run=subprocess.run) -> str:
         if not _exists(dfd, KEY):
             if _exists(dfd, KEY + ".pub"):
                 os.unlink(KEY + ".pub", dir_fd=dfd)
-            r = run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "kaptyorka box",
-                     "-f", os.path.join(home, ".ssh", KEY)], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+            try:
+                r = run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "kaptyorka box",
+                         "-f", os.path.join(home, ".ssh", KEY)], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+            except OSError:
+                raise Refuse("ssh-keygen is missing (the package openssh-client)")
             if r.returncode != 0:
                 raise Refuse("ssh-keygen failed: " + (r.stderr or r.stdout).strip()[:200])
         try:
@@ -201,21 +209,53 @@ def make_key(home: str, run=subprocess.run) -> str:
 
 
 def parse_info(out: str) -> Dict[str, str]:
+    """The root half's answer; {} when it kept the host off (auto, after `kaptyorka ssh --remove`)."""
     for line in out.splitlines():
+        if line.strip() == OFF_ANSWER:
+            return {}
         m = INFO_RX.fullmatch(line.strip())
         if m:
             return dict(zip(("port", "user", "alias", "known"), m.groups()))
     raise Refuse("the root half gave no answer")
 
 
-def root(cmd: str, stdin: str = "", run=subprocess.run):
-    r = run(["sudo", "-n", f"{LIBEXEC}/hubchat-root", cmd], input=stdin, capture_output=True, text=True)
+def root(cmd: str, stdin: str = "", run=subprocess.run, quiet: bool = False):
+    args = cmd.split()
+    try:
+        r = run(["sudo", "-n", f"{LIBEXEC}/hubchat-root", *args], input=stdin, capture_output=True, text=True)
+    except OSError:
+        raise Refuse("sudo is missing")
     if r.returncode != 0:
         raise Refuse((r.stderr.strip() or r.stdout.strip() or f"hubchat-root {cmd} failed").replace("kaptyorka: ", "", 1))
     for line in r.stdout.splitlines():
-        if line and not line.startswith("KAPTYORKA-SSH "):
+        if line and not line.startswith("KAPTYORKA-SSH") and not quiet:
             print(line)
     return r.stdout
+
+
+AUTO_LINE = "Apps (Orca, Codex): add SSH host  box"
+OFF_ANSWER = "KAPTYORKA-SSH off"
+
+
+def auto(home: str, person: str, run=None) -> str:
+    """The installer's and `kaptyorka join`'s step: AUTO_LINE when the host was set up or its
+    block changed, '' when all was already so or the person turned it off; Refuse on a failure.
+    A ~/.ssh/config that cannot be written is found before root turns anything on. The off mark
+    is looked at here only to make no key for nothing; root decides (hubchat-root ssh-key --auto)."""
+    if os.path.exists(f"{BOXES}/{person}/ssh.off"):
+        return ""
+    run = run or subprocess.run
+    dfd = ssh_dir(home, make=False)
+    if dfd is not None:
+        try:
+            read_config(dfd)
+        finally:
+            os.close(dfd)
+    pub = make_key(home, run=run)
+    info = parse_info(root("ssh-key --auto", pub + "\n", run=run, quiet=True))
+    if not info:
+        return ""
+    return AUTO_LINE if put_block(home, info) == "written" else ""
 
 
 DONE = ("SSH host `box` is on: in Orca and in the Codex app, add the SSH host  box  and open /srv/team/{person}/<folder>.",
@@ -232,6 +272,16 @@ def main(argv) -> int:
             raise Refuse("run kaptyorka ssh as yourself, not as root")
         me = pwd.getpwuid(os.getuid())
         home = me.pw_dir
+        if argv == ["--auto"]:
+            try:
+                line = auto(home, me.pw_name)
+            except (Refuse, OSError, subprocess.SubprocessError) as e:
+                why = " ".join(str(e).split("\n")[0].split())[:200]
+                print(f"warning: the SSH host box was not set up ({why}); later:  kaptyorka ssh", file=sys.stderr)
+                return 0
+            if line:
+                print(line)
+            return 0
         if argv == ["--remove"]:
             root("ssh-off")
             got = drop_block(home)

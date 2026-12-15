@@ -109,7 +109,7 @@ The same `kaptyorka` command on a personal laptop (`/usr/local/bin/kaptyorka`; `
 | `kaptyorka update` | look for a new kaptyorka now (the timer asks every 6 hours); asks for your password |
 | `kaptyorka repair` | write every file again (asks for your password) |
 | `kaptyorka update-tools` | newer AI tools in the box (a daily timer does it too) |
-| `kaptyorka ssh [--remove]` | Linux: Orca and the Codex app open team folders over the SSH host `box` (127.0.0.1 only; their agents run in the box). Claude desktop, VS Code and Cursor are refused |
+| `kaptyorka ssh [--remove]` | Linux: the SSH host `box`, so Orca and the Codex app open team folders with their agents in the box (127.0.0.1 only). The install and `kaptyorka join` set it up already; `--remove` turns it off for good (install, join and updates leave it off), `kaptyorka ssh` turns it on again. Claude desktop, VS Code and Cursor are refused |
 
 Sign-ins: Claude gets its token during the install (a new one: `kaptyorka token-rotate`); Codex, OpenCode and Cursor show their own sign-in the first time, Kimi with `/login`.
 
@@ -253,6 +253,8 @@ If a team chat does not start and says a wall is missing, restart the computer a
 - `kaptyorka token-rotate` gives the box a new token but does not end the old one: end it yourself as the command says.
 
 **Using Orca** (the desktop app that runs coding agents over SSH): it is fine on a personal laptop when its agents run on team machines over SSH, because then they never run on the laptop, outside the box. Once per laptop, in Orca's settings, turn off the terminal clipboard (OSC 52) setting and leave phone pairing off. Keep SSH agent forwarding off: with `ForwardAgent yes` a team machine can use your laptop's SSH key, and `kaptyorka list` warns when it is on. Orca starts agents with permission checks off by default ("full access"); that applies on the team machine, so the team's own rules and the hub's checks are what limit them there. A Claude session in Orca's chat view gets hub messages through Orca's own `orca agent send` (Linux); when Orca does not accept one, it waits on the hub until the session's next turn. Known limit: `orca agent send` takes the message as a command-line argument, so while it runs (well under a second) another local account on the same team machine could read that message's text through `/proc`.
+
+**Orca and the Codex app on this laptop: the SSH host `box`** (Linux). The install and `kaptyorka join` set it up and say one line, `Apps (Orca, Codex): add SSH host  box`: a key `~/.ssh/kaptyorka_box` and a `Host box` block at the top of `~/.ssh/config`, both written as you. In the app, add the SSH host `box` and open `/srv/team/<you>/<folder>`; its agents then run in the box, on the hub. In Orca's settings for host `box` turn **off** the terminal OSC 52 clipboard (`terminalAllowOsc52Clipboard`) and **"Allow this host to control Orca browser tabs"** (`allowRemoteCliControl`): a hostile box could otherwise write your clipboard or drive your browser tabs. Claude desktop, VS Code and Cursor are refused there. When the step could not run (offline, a `~/.ssh/config` that is a symlink), it says one warning line and the install goes on: run `kaptyorka ssh` later. `kaptyorka ssh --remove` turns it off and it stays off.
 
 **Remove it all:** `sudo /usr/local/libexec/kaptyorka/installer remove`. Every team folder goes back to you first. Then open a new terminal, and end the box's sign-ins as the command lists.
 

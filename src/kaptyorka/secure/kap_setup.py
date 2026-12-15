@@ -696,6 +696,23 @@ def self_check(person: str) -> int:
     return 0
 
 
+def ssh_step(person: str, python: str = "/usr/bin/python3", run=subprocess.run) -> list:
+    """The SSH host `box` on, as `kaptyorka ssh` would (spec 9): kap_sshconf.py --auto run as the
+    person (her own uid, groups and home; root never writes in her home), which asks root through
+    her sudo rule. Its one line ("Apps (Orca, Codex): ...", or one warning), [] when it said
+    nothing (a rerun, or she turned the host off). Never fails the install."""
+    try:
+        pw = pwd.getpwnam(person)
+        env = {"HOME": pw.pw_dir, "USER": person, "LOGNAME": person, "PATH": kr.CLEAN_ENV["PATH"], "LANG": "C.UTF-8"}
+        r = run([python, "-I", f"{kc.LIBEXEC}/kap_sshconf.py", "--auto"], user=pw.pw_uid, group=pw.pw_gid,
+                extra_groups=os.getgrouplist(person, pw.pw_gid), env=env, cwd="/", stdin=subprocess.DEVNULL,
+                capture_output=True, text=True, timeout=1500)
+        lines = [ln for ln in (r.stdout + r.stderr).splitlines() if ln.strip()]
+    except (OSError, KeyError, subprocess.SubprocessError) as e:
+        lines = [f"warning: the SSH host box was not set up ({e}); later:  kaptyorka ssh"]
+    return [kc.term(ln)[:300] for ln in lines[-1:]]
+
+
 def install(a) -> int:
     refuse_unfinished()
     person = a.get("--person") or os.environ.get("SUDO_USER", "")
@@ -747,8 +764,9 @@ def install(a) -> int:
     if rc:
         return rc
     claude_token_step(person, v)
+    ssh = ssh_step(person)
     say("", "kaptyorka is installed.",
-        *a.get("_later", []),
+        *a.get("_later", []), *ssh,
         "Next:",
         "  1. Log out and in once (or restart this computer).",
         "  2. cd ~/path/to/project && kaptyorka add",

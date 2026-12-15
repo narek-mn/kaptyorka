@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Personal laptop, Linux: **the SSH host `box` is set up by the install and by `kaptyorka join`** (as you: your key and `~/.ssh/config`), with one line, `Apps (Orca, Codex): add SSH host  box`. A step that cannot run (offline, sudo refused, a symlinked `~/.ssh/config`, no `ssh-keygen`) says one warning line; the install or join still succeeds. `kaptyorka ssh --remove` now sticks: install, join, repair and updates leave the host off until you run `kaptyorka ssh`.
+
 ## 0.13.0
 
 - **Personal laptop, Linux: the box as SSH host `box` for GUI apps.** `kaptyorka ssh` makes a key `~/.ssh/kaptyorka_box` (as you), registers it, and puts a `Host box` block at the top of `~/.ssh/config`; Orca and the Codex app can then open `/srv/team/<you>/<folder>`, and their agents run in the box, on the hub like a terminal chat. Each connection runs its own `sshd` as the box user inside the box's walls, on 127.0.0.1/::1 only; forwarding only to the box's own loopback; no `-R`, agent, X11 or pty. `claude` typed there is started by the box's helper (the token stays out of reach, enter's flag allow list applies). Claude desktop (it would pass your Claude sign-in into the box), VS Code and Cursor are refused with one line. If the computer has no OpenSSH server, it is installed with its own port-22 service kept off. `kaptyorka ssh --remove` undoes it; `kaptyorka list` shows "SSH host box: on/off". macOS: not yet.
