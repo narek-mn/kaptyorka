@@ -35,6 +35,7 @@ BEGIN = "# kaptyorka box begin (written by `kaptyorka ssh`; `kaptyorka ssh --rem
 END = "# kaptyorka box end"
 INFO_RX = re.compile(r"KAPTYORKA-SSH port=(\d{5}) user=(kap-[a-z0-9_-]{1,28}) alias=([a-z0-9_-]{1,60}) "
                      r"known=((?:/private)?/etc/kaptyorka/boxes/[a-z0-9_-]{1,28}/ssh_known_hosts)")
+MAC_TEST = "/private/etc/kaptyorka/mac-ssh-test"   # root's file, made only by the Mac CI: the host is off on a Mac without it
 TEAM_VIEW = "/Users/Shared/kaptyorka" if sys.platform == "darwin" else "/srv/team"
 
 
@@ -267,6 +268,8 @@ DONE = ("SSH host `box` is on: in Orca and in the Codex app, add the SSH host  b
 
 def main(argv) -> int:
     try:
+        if sys.platform == "darwin" and not os.path.exists(MAC_TEST):
+            raise Refuse("kaptyorka ssh: not on macOS yet")
         if os.geteuid() == 0:
             raise Refuse("run kaptyorka ssh as yourself, not as root")
         me = pwd.getpwuid(os.getuid())

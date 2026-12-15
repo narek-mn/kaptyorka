@@ -2,7 +2,7 @@
 
 Status: Linux part built (`kap_sshhost.py`, `kap_sshgate.py`, `kap_sshconf.py`, the box helper's
 claude door; container test `tests/secure/slice-ssh.sh`). macOS built (`kap_mac_ssh.py`, section 12;
-rows in `tests/mac-box/run.sh`), NOT yet run on a real Mac: unverified until the mac-box workflow passes.
+rows in `tests/mac-box/run.sh`) but OFF: Apple's sshd cannot run inside the box's sandbox profile, so the Mac SSH host is not shipped yet.
 This version takes in the security review's binding changes (no root door, a cheap pre-login step,
 openssh-server kept off port 22, app terminals, a per-app gate, server-side forwarding rules, the
 person's side, the hub path). Goal: GUI apps open a team folder through an SSH host `box`, so their
@@ -260,7 +260,9 @@ only its allow list) until a measured host list is agreed.
   `kaptyorka leave` takes the units and files away too.
 - `kaptyorka list`: one line `SSH host box: on (127.0.0.1:22417)` or `SSH host box: off (kaptyorka ssh
   turns it on)`, with the last refusal when there was one.
-- macOS: the same commands, lines and opt-out (section 12 for the root half).
+- macOS: **not yet.** `kaptyorka ssh` prints `kaptyorka ssh: not on macOS yet` and exits 2; the
+  installer and `kaptyorka join` do not set the host up; `kaptyorka list` says `SSH host box: not on
+  macOS yet`. Why: section 12.
 - Not built: updates do not wait for SSH connections (an app keeps one open all day, which would
   hold every update back); a session ends at the box's `RuntimeMaxSec` like a chat.
 
@@ -301,7 +303,19 @@ own sign-in; no laptop login reaches the box), and that Claude desktop, VS Code 
 line. Plus: `~/.ssh/config` with a `Host *` that sets `User`/`ForwardAgent yes` still lands as
 kap-alice with no agent.
 
-## 12. macOS (as built, TEST VERSION; not yet run on a real Mac)
+## 12. macOS (built, but OFF: not shipped)
+
+**Decision: the Mac SSH host is off in the next release.** Real Mac CI showed that Apple's `sshd`
+(OpenSSH 9.8+) sandboxes its own pre-auth child with `sandbox_init`, and macOS refuses a sandbox
+inside another (`sandbox-exec` inside the box's profile fails, even when both allow everything), so
+`sshd -i` cannot run inside the box's profile. The installer, `kaptyorka join`, `kaptyorka ssh` and
+`kaptyorka list` therefore leave the host off (section 9). The code below stays, for the next design:
+run `sshd` outside the box profile (as the box user, no write access to anything of the person's)
+and sandbox each session itself (the ForceCommand/shell under the box profile). `tests/mac-box/run.sh`
+keeps its SSH rows: it makes root's file `/private/etc/kaptyorka/mac-ssh-test`, which lets the
+person's half and the root half run on the CI Mac only, and records SSH-DIAG-* measurements.
+
+What follows describes the built (disabled) version.
 
 `kap_mac_ssh.py` (root's half); the person's half (`kap_sshconf.py`), the gate and the box-side
 claude door are the Linux ones.

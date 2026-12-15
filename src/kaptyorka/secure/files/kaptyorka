@@ -16,8 +16,9 @@ case "$1" in
 join)
   [ $# -eq 2 ] || { echo "kaptyorka: usage: kaptyorka join LINK  (the new link from your team admin)" >&2; exit 2; }
   sudo "$L/installer" rejoin "$2" || exit $?
-  # the SSH host `box` (as `kaptyorka ssh`, run as the person): one line, or one warning; never fails the join
-  "$py" -I "$L/kap_sshconf.py" --auto
+  # the SSH host `box` (as `kaptyorka ssh`, run as the person): one line, or one warning; never fails the join.
+  # Not on a Mac yet (Apple's sshd cannot run inside the box's profile).
+  [ "$(uname)" = Darwin ] || "$py" -I "$L/kap_sshconf.py" --auto
   exit 0 ;;
 leave)
   [ $# -eq 1 ] || { echo "kaptyorka: usage: kaptyorka leave" >&2; exit 2; }
@@ -36,6 +37,7 @@ update)
 status)
   shift; set -- list "$@" ;;
 ssh)
+  [ "$(uname)" = Darwin ] && { echo "kaptyorka ssh: not on macOS yet" >&2; exit 2; }
   shift
   exec "$py" -I "$L/kap_sshconf.py" "$@" ;;
 repair)

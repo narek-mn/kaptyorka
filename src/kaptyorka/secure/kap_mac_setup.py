@@ -558,9 +558,8 @@ def install(a) -> int:
     rc = apply(person, v, rt, a, specs, py)
     if rc:
         return rc
-    ssh = ks.ssh_step(person, python=py)
     say("", "kaptyorka is installed.",
-        *a.get("_later", []), *ssh,
+        *a.get("_later", []),
         "Next:",
         "  1. Open a new terminal.",
         "  2. cd ~/path/to/project && kaptyorka add",

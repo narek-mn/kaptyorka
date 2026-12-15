@@ -35,6 +35,7 @@ Refuse = kc.Refuse
 USAGE = hc.USAGE.replace("--separate (a box of its own), ", "") + \
     "\n\n" + km.TEST_NOTICE + "\nOn macOS: no --separate boxes, and one OpenCode 1 window per box at a time."
 SHORT = hc.SHORT
+SSH_TEST = "/private/etc/kaptyorka/mac-ssh-test"   # root's file, made only by the Mac CI: the SSH host is off on a Mac without it
 NOT_COVERED = ("  Note (macOS): your own programs see the team folder exactly as team chats left it. Tool settings",
                "  in it (.claude, .codex, .cursor, .vscode, .mcp.json, .envrc, .git/config, .git/hooks ...) can",
                "  run code when your own tools, editor or git open it: kaptyorka list names the ones that changed.",
@@ -455,7 +456,7 @@ def list_all(person: str, verbose: bool = False) -> None:
         allow = sorted(kc.parse_allow(kr.read_text(f"{kc.BOXES}/{box}/egress-allow")).items())
         kr.say("    may reach: " + ", ".join(h + ("" if ports == {443} else ":" + "/".join(map(str, sorted(ports))))
                                          for h, ports in allow))
-    kr.say(hc.ssh_host().status_line(box))
+    kr.say(hc.ssh_host().status_line(box) if os.path.exists(SSH_TEST) else "SSH host box: not on macOS yet")
     if kr.read_text(km.PROFILE_EXTRA).strip():
         kr.say(f"WARNING: {km.PROFILE_EXTRA} adds rules to the box's profile (root wrote them). They may open a wall.")
     km.repair_before_start(person, box)
@@ -533,6 +534,8 @@ def main(argv) -> int:
             remove(person, pos[0])
         elif cmd == "list" and not pos and not any(v for k, v in opts.items() if k != "-v"):
             list_all(person, opts["-v"])
+        elif cmd in ("ssh-key", "ssh-off") and not os.path.exists(SSH_TEST):
+            raise Refuse("kaptyorka ssh: not on macOS yet")
         elif cmd == "ssh-key" and not pos and not any(opts.values()):
             hc.ssh_key(person, auto)
         elif cmd == "ssh-off" and not pos and not any(opts.values()):

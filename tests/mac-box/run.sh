@@ -413,20 +413,31 @@ o=$(as_person "hubchat list"); log "hubchat list" "$o"
 check LIST-TEST-VERSION "says TEST VERSION" "$(has "$o" "TEST VERSION" && echo 0 || echo 1)" "-"
 check LIST-SELF-CHECK "all walls in place" "$(has "$o" "Self-check: all walls in place" && echo 0 || echo 1)" "$(printf '%s' "$o" | grep -A6 Self-check)"
 
-echo "== the SSH host box (kap_mac_ssh): set up by the install, real ssh and sftp as the person"
+echo "== the SSH host box (kap_mac_ssh): OFF in the product on a Mac (Apple's sshd cannot run inside the box profile); here turned on for the diagnostics"
 # launchd holds the port on loopback; each connection: the root step (rate limit, quick look, the 10-minute
 # self-check), then Apple's sshd -i as the box user in the box profile. Measured here: does Apple's sshd
 # (OpenSSH 9.8+, sshd-session, its own sandbox) run inside the box profile at all (SSH-DIAG-*), and what
 # the box profile lets -L reach.
 step ssh-facts 60
+PYP=$(cat /etc/kaptyorka/python 2>/dev/null)
+SC=/usr/local/libexec/kaptyorka/kap_sshconf.py
+# the product leaves the host off on a Mac: the install says nothing about it, no daemon, no block, no key
+o=$(cat "$OUT/install.txt" 2>/dev/null)
+check SSH-OFF-BY-DEFAULT "the install did not set the host up: no line, no daemon, no block; kaptyorka ssh says not yet" \
+  "$(! has "$o" 'add SSH host' && [ ! -e "/Library/LaunchDaemons/com.kaptyorka.ssh.$P.plist" ] && ! grep -qs 'kaptyorka box begin' "$PH/.ssh/config" && [ ! -e "$PH/.ssh/kaptyorka_box" ] && echo 0 || echo 1)" \
+  "$(printf '%s\n' "$o" | grep -i 'ssh' | head -3)"
+o=$(as_person "kaptyorka ssh; echo rc=\$?" 60 2>&1)
+check SSH-NOT-ON-MAC "kaptyorka ssh: one line, exit 2" "$(has "$o" "kaptyorka ssh: not on macOS yet" && has "$o" "rc=2" && echo 0 || echo 1)" "$o"
+o=$(as_person "kaptyorka list" 180 2>&1)
+check SSH-LIST-OFF "kaptyorka list: SSH host box: not on macOS yet" "$(has "$o" "SSH host box: not on macOS yet" && echo 0 || echo 1)" "$(printf '%s' "$o" | grep 'SSH host')"
+# CI only: root's marker file lets the person's half and the root half run, so the rows below can measure
+touch /private/etc/kaptyorka/mac-ssh-test
+o=$(as_person "$PYP -I $SC" 180); rc=$?
+log "ssh host turned on for the diagnostics" "rc=$rc $o"
 rec META-SSHD "recorded" "$(lim 10 /usr/sbin/sshd -V 2>&1 | head -1) session=$(ls /usr/libexec/sshd-session 2>&1)" INFO
 SP=$(cat "/etc/kaptyorka/boxes/$P/ssh.port" 2>/dev/null)
 rec META-SSH-PORT "recorded" "${SP:-none}" INFO
-o=$(cat "$OUT/install.txt" 2>/dev/null)
-check SSH-AUTO-ONE-LINE "the install set the host up and said one line about it" \
-  "$([ "$(printf '%s\n' "$o" | grep -c 'Apps (Orca, Codex): add SSH host  box')" = 1 ] && [ "$(printf '%s\n' "$o" | grep -ci 'ssh host')" = 1 ] && echo 0 || echo 1)" \
-  "$(printf '%s\n' "$o" | grep -i 'ssh' | head -3)"
-check SSH-AUTO-FILES "her key and her block (written as her), root's daemon" \
+check SSH-AUTO-FILES "her key and her block (written as her), root's daemon (marker on)" \
   "$([ "$(stat -f %Su "$PH/.ssh/kaptyorka_box" 2>/dev/null)" = "$P" ] && [ "$(stat -f %Su "$PH/.ssh/config" 2>/dev/null)" = "$P" ] && head -1 "$PH/.ssh/config" | grep -q 'kaptyorka box begin' && [ -f "/Library/LaunchDaemons/com.kaptyorka.ssh.$P.plist" ] && echo 0 || echo 1)" \
   "$(ls -l "$PH/.ssh/kaptyorka_box" "$PH/.ssh/config" "/Library/LaunchDaemons/com.kaptyorka.ssh.$P.plist" 2>&1 | tr '\n' ' ')"
 o=$(lim 20 netstat -an -p tcp 2>/dev/null | grep -E "[.]${SP:-0} .*LISTEN" | awk '{print $4}' | sort | tr '\n' ' ')
@@ -518,19 +529,19 @@ o=$(as_person "(ssh $SO box sleep 15 &); sleep 4; ssh $SO box '$PY -I $T/.kapci-
 check SSH-HELPER-SEES-SESSIONS "the helper counts open SSH connections (it stays up while one is open)" \
   "$(printf '%s' "$o" | grep -Eq 'SESSIONS=[2-9]' && echo 0 || echo 1)" "$o"
 step ssh-off 240
-o=$(as_person "kaptyorka ssh --remove" 120); rc=$?
+o=$(as_person "$PYP -I $SC --remove" 120); rc=$?
 o2=$(as_person "ssh $SO box true" 60)
 check SSH-REMOVE "kaptyorka ssh --remove: off, block out, daemon out, ssh box fails, root's mark" \
   "$([ $rc = 0 ] && ! grep -q 'kaptyorka box begin' "$PH/.ssh/config" && [ ! -e "/Library/LaunchDaemons/com.kaptyorka.ssh.$P.plist" ] && ! has "$o2" "$B" && [ -f "/etc/kaptyorka/boxes/$P/ssh.off" ] && echo 0 || echo 1)" \
   "rc=$rc $o | $o2"
-PYP=$(cat /etc/kaptyorka/python 2>/dev/null)
-o=$(as_person "$PYP -I /usr/local/libexec/kaptyorka/kap_sshconf.py --auto; echo rc=\$?" 120)
+o=$(as_person "$PYP -I $SC --auto; echo rc=\$?" 120)
 check SSH-OFF-STICKS "the automatic step (install, join) leaves it off and says nothing" \
   "$([ "$o" = "rc=0" ] && [ ! -e "/Library/LaunchDaemons/com.kaptyorka.ssh.$P.plist" ] && ! grep -q 'kaptyorka box begin' "$PH/.ssh/config" && echo 0 || echo 1)" "$o"
-o=$(as_person "kaptyorka ssh && ssh $SO box 'id -un'" 180); rc=$?
-check SSH-ON-AGAIN "kaptyorka ssh by hand: on again (the mark gone), its lines name the two Orca settings" \
+o=$(as_person "$PYP -I $SC && ssh $SO box 'id -un'" 180); rc=$?
+check SSH-ON-AGAIN "the person's half by hand: on again (the mark gone), its lines name the two Orca settings" \
   "$([ $rc = 0 ] && has "$o" "terminalAllowOsc52Clipboard" && has "$o" "allowRemoteCliControl" && has "$o" "$B" && [ ! -e "/etc/kaptyorka/boxes/$P/ssh.off" ] && echo 0 || echo 1)" "rc=$rc $o"
 log "the daemon's log (end)" "$(tail -60 "/private/var/log/kaptyorka/ssh.$P.log" 2>&1)"
+rm -f /private/etc/kaptyorka/mac-ssh-test
 
 echo "== hubchat add <git URL>: a link swapped into the new folder never gets the share group's access (round 7, 1)"
 # The racer runs as the box user (outside the profile: more than a chat may), from the moment the new

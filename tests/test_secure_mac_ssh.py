@@ -137,20 +137,21 @@ def test_mac_installer_ships_the_ssh_programs_and_box_shims():
     assert ms.box_bin_text("codex", PY).endswith(f"exec {PY} -I /usr/local/libexec/kaptyorka/box-exec codex \"$@\"\n")
 
 
-def test_kaptyorka_script_runs_ssh_with_the_macs_python_and_no_not_yet_line():
+def test_kaptyorka_script_keeps_the_ssh_host_off_on_a_mac():
     text = open(os.path.join(SECURE, "files", "kaptyorka")).read()
-    assert "not on macOS yet" not in text
     ssh = text[text.index("\nssh)"):text.index("\nrepair)")]
-    assert 'exec "$py" -I "$L/kap_sshconf.py" "$@"' in ssh
+    assert 'echo "kaptyorka ssh: not on macOS yet" >&2; exit 2' in ssh and "Darwin" in ssh
+    join = text[text.index("\njoin)"):text.index("\nleave)")]
+    assert '[ "$(uname)" = Darwin ] || "$py" -I "$L/kap_sshconf.py" --auto' in join
     assert re.search(r'p=\$\(cat "\$E/python"', text)
-    for f in os.listdir(SECURE):
-        if f.endswith(".py"):
-            assert "not on macOS yet" not in open(os.path.join(SECURE, f)).read(), f
 
 
-def test_list_line_and_commands_on_a_mac():
+def test_the_mac_install_and_list_leave_the_ssh_host_off():
+    assert "ssh_step" not in open(os.path.join(SECURE, "kap_mac_setup.py")).read()
     mh_src = open(os.path.join(SECURE, "kap_mac_hubchat.py")).read()
-    assert "hc.ssh_host().status_line(box)" in mh_src
-    assert 'cmd == "ssh-key"' in mh_src and 'cmd == "ssh-off"' in mh_src
+    assert "SSH host box: not on macOS yet" in mh_src and "os.path.exists(SSH_TEST)" in mh_src
+    assert 'cmd in ("ssh-key", "ssh-off") and not os.path.exists(SSH_TEST)' in mh_src
+    conf = open(os.path.join(SECURE, "kap_sshconf.py")).read()
+    assert 'sys.platform == "darwin" and not os.path.exists(MAC_TEST)' in conf
     hc = MAC["kap_hubchat"]
     assert hc.ssh_host().__name__.endswith("kap_mac_ssh")

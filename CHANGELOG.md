@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Personal laptop, Linux: **the SSH host `box` is set up by the install and by `kaptyorka join`** (as you: your key and `~/.ssh/config`), with one line, `Apps (Orca, Codex): add SSH host  box`. A step that cannot run (offline, sudo refused, a symlinked `~/.ssh/config`, no `ssh-keygen`) says one warning line; the install or join still succeeds. `kaptyorka ssh --remove` now sticks: install, join, repair and updates leave the host off until you run `kaptyorka ssh`.
-- Personal laptop, macOS (TEST VERSION, not yet run on a real Mac): **the SSH host `box`**, as on Linux. launchd listens on 127.0.0.1/::1 only; for each connection a root step (rate limit, a quick look, the self-check every 10 minutes) hands over to Apple's `sshd -i` as the box user inside the box's sandbox profile, so `-L` reaches only the box's own ports and pf drops the rest. `claude` typed there gets its token from the box helper, as on Linux. Same gate, opt-out and `kaptyorka list` line; Remote Login is left as you set it.
+- Personal laptop, macOS: **the SSH host `box` is not there yet.** Apple's `sshd` sandboxes itself, and macOS refuses a sandbox inside the box's own profile, so it cannot run in the box. The install and `kaptyorka join` do not set it up; `kaptyorka ssh` says `not on macOS yet`; `kaptyorka list` says `SSH host box: not on macOS yet`. The next design runs `sshd` outside the profile with each session sandboxed.
 
 ## 0.13.0
 
