@@ -1122,17 +1122,20 @@ class OpenCodeAdapter:
                 AttributeError, http.client.HTTPException, subprocess.SubprocessError):
             return None  # it just exited
 
-    def _chat_of(self, key: str) -> Optional["orca.Chat"]:
-        """The Orca chat whose process shows this session, if one does."""
+    def _chat_of(self, key: str) -> "List[orca.Chat]":
+        """Every Orca chat whose process shows this session. Chats in one folder share storage,
+        so two can map to the same session (the newest is only a guess): the caller sends only
+        when exactly one does, never to a chat that may be another's."""
+        found = []
         for pid, c in _orca_chats().items():
             try:
                 if _chat_key(pid)[0] == key:
-                    return c
+                    found.append(c)
             except (OSError, ValueError, TypeError, KeyError, StopIteration, IndexError,
                     AttributeError, http.client.HTTPException, subprocess.SubprocessError,
                     NeedsPassword):
                 continue
-        return None
+        return found
 
     def _v2_session(self, svc: Dict[str, str], key: str, cwd: str) -> Session:
         (idle_s, act, write_s), title = _v2_info(svc, key.partition(":")[2])
@@ -1200,9 +1203,9 @@ class OpenCodeAdapter:
         sid = key.partition(":")[2]
         if not valid_id(sid):
             raise DeliveryError(f"not an OpenCode session id: {key}")
-        chat = self._chat_of(key)
-        if chat is not None:  # Orca's chat view shows only what Orca sends it
-            if orca.send(chat, text, self.run):
+        chats = self._chat_of(key)
+        if chats:  # Orca's chat view shows only what Orca sends it
+            if len(chats) == 1 and orca.send(chats[0], text, self.run):
                 return
             raise DeliveryError(f"opencode session {key}: {orca.PULL}")
         svc = service()

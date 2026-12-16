@@ -253,6 +253,22 @@ def test_kimi_chat_gets_the_message_through_orca(spawn, home, monkeypatch, orca_
 
 # --- Cursor --------------------------------------------------------------------------------------
 
+def test_two_opencode_chats_showing_one_session_get_nothing(spawn, monkeypatch, tmp_path, orca_cli):
+    """Two chats in one folder share storage, so both can show the same newest session: the
+    message must not go to a chat that may be the other's (V1 acp and V2 private serve)."""
+    a1, _ = spawn("acp", env={"FAKE_SESSIONS": json.dumps([SID])})
+    a2, _ = spawn("acp", env={"FAKE_SESSIONS": json.dumps([SID])})
+    oc_pids(monkeypatch, a1, a2)
+    with pytest.raises(DeliveryError, match="pull only"):
+        OpenCodeAdapter().deliver(f"opencode:{SID}", "hello")
+    _, s1, _ = v2_chat(spawn)
+    _, s2, _ = v2_chat(spawn)
+    oc_pids(monkeypatch, s1, s2)
+    with pytest.raises(DeliveryError, match="pull only"):
+        OpenCodeAdapter().deliver(f"opencode:{SID}", "hello")
+    assert orca_cli.args() is None and posts(tmp_path) == []
+
+
 def test_cursor_agent_is_found_and_its_chat_gets_the_message(spawn, monkeypatch, orca_cli):
     """cursor-agent is a script that runs `exec -a "$0" node index.js` with CURSOR_INVOKED_AS
     set (Cursor CLI 2026.12.15): its process is `node`, its argv[0] the command's name."""

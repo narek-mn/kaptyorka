@@ -116,7 +116,7 @@ def chat_of(env: Dict[str, str]) -> Optional[Chat]:
     if not env.get("ORCA_STRUCTURED_SESSION"):
         return None
     chat = env.get("ORCA_AGENT_SESSION_ID", "")
-    if not CHAT_ID.match(chat):
+    if not CHAT_ID.fullmatch(chat):
         return None
     cli = env.get("ORCA_CLI_COMMAND", "")
     ok = os.path.isabs(cli) and os.path.isfile(cli) and os.access(cli, os.X_OK)
