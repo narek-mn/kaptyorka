@@ -1045,10 +1045,7 @@ class Store:
     def _may(self, project, principal, write) -> bool:
         """A registered project goes by role. An unregistered one is only a folder name, which
         two people can share by chance: it belongs to whoever has a session in it. A removed
-        (archived) project is the admin's alone, read-only. A coordinator's "(team)" is no
-        project at all."""
-        if project == paths.COORDINATOR:
-            return False
+        (archived) project is the admin's alone, read-only."""
         if self._archived(project):
             return principal.is_admin() and not write
         if principal.is_admin():
@@ -1541,7 +1538,7 @@ class Store:
                 self.db.execute("UPDATE agents SET title=? WHERE key=?", (title, key))
             return
         name = row["name"]
-        if project and project != row["project"]:  # /hub team, or found by its git remote
+        if project and project != row["project"]:  # found by its git remote
             self.db.execute("UPDATE agents SET project=? WHERE key=?", (project, key))
             name = self._free_name(key, row["machine"], row["tool"], project, now)
         elif now - row["last_seen"] >= ONLINE_S:  # was offline: its name may have been taken

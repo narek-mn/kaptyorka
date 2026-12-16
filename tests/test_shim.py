@@ -62,8 +62,7 @@ def test_shim_hub_down(home):
                              "request_access", "fetch_file", "work", "workers", "adopt",
                              "close_worker", "state", "state_write", "decide",
                              "rules", "propose_rule", "conflict", "work_decide", "log", "machines",
-                             "door_request", "door_decide", "resume_session", "lesson", "reach",
-                             "join_team"}
+                             "door_request", "door_decide", "resume_session", "lesson", "reach"}
             t0 = time.monotonic()
             r = await c.call_tool("who", {})
             assert time.monotonic() - t0 < 5
@@ -281,7 +280,7 @@ def test_the_installed_version_is_read_from_disk():
     assert shim_mod._installed_version() == shim_mod.kaptyorka.__version__
 
 
-SHIM_PATH = ["shim", "identity", "offhub", "optin", "paths", "http", "repos", "launch", "facts",
+SHIM_PATH = ["shim", "identity", "offhub", "paths", "http", "repos", "launch", "facts",
              "adapters.base", "adapters.claude", "adapters.codex", "adapters.cursor",
              "adapters.opencode"]
 

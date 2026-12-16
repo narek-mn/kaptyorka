@@ -5,7 +5,7 @@ import re
 from typing import Dict, List, Optional, Tuple
 
 from kaptyorka import paths
-from kaptyorka.store import MAX_ABOUT, ONLINE_S, KaptyorkaError, Principal, machine_name
+from kaptyorka.store import MAX_ABOUT, ONLINE_S, PERSONAL, KaptyorkaError, Principal, machine_name
 from kaptyorka.workers import device_tools
 
 LIVE = ("starting", "up", "unattended", "abandoned")  # workers.LIVE; workers imports the store
@@ -482,8 +482,9 @@ def purge_personal(store) -> Dict[str, int]:
     the messages to or from them with their files, their knocks, doors, connection requests and
     done checks, and the history of folders that are no project at all (git facts, state writes,
     conflicts, finished workers, work requests, learned folders). Run at hub start and
-    when a project is removed. The manager and the hub's live workers stay; the notes of a
-    registered or removed project are never touched."""
+    when a project is removed. The manager, the hub's live workers and a team machine's
+    sessions (on a shared device, as the hub records it) stay, with their messages; the notes
+    of a registered or removed project are never touched."""
     from kaptyorka import paths
 
     db, deleted = store.db, {}
@@ -498,15 +499,17 @@ def purge_personal(store) -> Dict[str, int]:
         keep = {r["key"] for r in db.execute(
             f"SELECT key FROM workers WHERE key IS NOT NULL AND state IN ({marks})", LIVE)} \
             if "workers" in tables else set()
+        shared = {r["key"] for r in db.execute(  # a team machine's: on the hub in any folder
+            "SELECT a.key FROM agents a JOIN devices d ON d.id = a.device_id"
+            " JOIN people p ON p.id = d.person_id WHERE d.mode != ? AND d.legacy = 0"
+            " AND (d.shared = 1 OR p.team = 1)", (PERSONAL,))}
 
         def no_project(p) -> bool:  # neither a team project nor a removed one: a personal folder
-            return p is not None and p not in (MANAGER, paths.COORDINATOR) \
-                and paths.team_name(p) not in known
+            return p is not None and p != MANAGER and paths.team_name(p) not in known
 
         keys = [r["key"] for r in db.execute("SELECT key, project, person_id FROM agents")
                 if paths.team_name(r["project"]) not in team and r["key"] not in keep
-                and r["project"] != paths.COORDINATOR  # joined with /hub team: kept
-                and (mid is None or r["person_id"] != mid)]
+                and r["key"] not in shared and (mid is None or r["person_id"] != mid)]
 
         def by_keys(table: str, *cols: str) -> int:
             n = 0
@@ -534,8 +537,9 @@ def purge_personal(store) -> Dict[str, int]:
             ids |= {r["id"] for r in db.execute(
                 f"SELECT id FROM messages WHERE sender_key IN ({q}) OR to_key IN ({q})", chunk * 2)}
         ids |= {r["id"] for r in db.execute(
-            "SELECT id, project FROM messages WHERE to_key NOT LIKE 'web:%'"
-            " AND to_key NOT LIKE 'hub:%'") if no_project(r["project"])}
+            "SELECT id, project, sender_key, to_key FROM messages WHERE to_key NOT LIKE 'web:%'"
+            " AND to_key NOT LIKE 'hub:%'") if no_project(r["project"])
+            and r["to_key"] not in shared and r["sender_key"] not in shared}
         files = set()
         for fid in ids:
             files |= {r["id"] for r in db.execute("SELECT id FROM files WHERE message_id=?", (fid,))}

@@ -16,16 +16,16 @@ from kaptyorka.adapters.base import DeliveryError, Session, drop_hooks, is_our_h
 HOOKS = (("stop", "stop", {"loop_limit": 5}), ("postToolUse", "tool", {}),
          ("beforeSubmitPrompt", "prompt", {}), ("sessionStart", "start", {}))
 SKILL_MARK = "<!-- written by kaptyorka; it rewrites this file -->"
-# Cursor runs a skill as /hub. The prompt hook answers /hub (on, off, team) before the
+# Cursor runs a skill as /hub. The prompt hook answers /hub (on, off) before the
 # agent sees them; the text below is only for when it did not.
 SKILL = f"""\
 ---
 name: hub
-description: Show or switch whether this folder's Cursor chats are on the kaptyorka hub (/hub, /hub on, /hub off, /hub team [project|off]).
+description: Show or switch whether this folder's Cursor chats are on the kaptyorka hub (/hub, /hub on, /hub off).
 disable-model-invocation: true
 ---
 {SKILL_MARK}
-kaptyorka's prompt hook answers `/hub`, `/hub on`, `/hub off` and `/hub team` before you see them. You see
+kaptyorka's prompt hook answers `/hub`, `/hub on` and `/hub off` before you see them. You see
 this because it did not run. Tell the user, word for word: "kaptyorka: /hub did not run; restart
 Cursor so it loads the kaptyorka hooks, then try again." Run nothing yourself.
 """

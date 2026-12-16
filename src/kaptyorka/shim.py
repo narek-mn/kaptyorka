@@ -21,7 +21,7 @@ from urllib.parse import quote
 import kaptyorka
 # Everything a tool call needs is loaded now: an upgrade replaces these files under a running
 # shim, and a module first imported after it would be the new one next to old ones in memory.
-from kaptyorka import facts, http, identity, launch, offhub, optin, overnight, paths, repos, tls  # noqa: F401
+from kaptyorka import facts, http, identity, launch, offhub, overnight, paths, repos, tls  # noqa: F401
 from kaptyorka.adapters.opencode import valid_id as opencode_id
 from kaptyorka.store import MAX_FILE
 
@@ -37,17 +37,6 @@ FALLBACK_TOOLS = ["who", "send", "inbox", "status", "notes_list", "notes_read", 
                   "work", "workers", "adopt", "close_worker", "state", "state_write", "decide",
                   "rules", "propose_rule", "conflict", "work_decide", "log", "machines",
                   "door_request", "door_decide", "resume_session", "lesson", "reach"]
-JOIN = types.Tool(  # answered by the shim itself: it saves the choice on this machine
-    name="join_team",
-    description=("Put this session on the team hub when its folder is no team project. Only "
-                 "when the user asked for it. project: a team project to work for, \"\" to "
-                 "coordinate sessions across projects (then name a project for notes and work), "
-                 "or \"off\" to leave. Same as /hub team [project] in Claude Code. A message "
-                 "of \"/hub on\" or \"/hub team [project]\" that reaches you as text (an app's "
-                 "chat view, such as Orca's, runs no /hub) is that ask: call this for them."),
-    input_schema={"type": "object", "properties": {"project": {"type": "string"}}})
-
-
 class Relay:
     """One hub client, opened on first use and dropped after any failed call."""
 
@@ -107,12 +96,8 @@ class Relay:
                 self.client = self.stop = None
 
 
-async def _heartbeat(cfg: dict, first: identity.Identity) -> None:
-    own = identity.project_of(first.cwd) if first.cwd else first.project  # its folder's own
+async def _heartbeat(cfg: dict, ident: identity.Identity) -> None:
     while True:
-        # a join or leave (/hub team) changes the project it reports
-        ident = await anyio.to_thread.run_sync(
-            optin.apply, dataclasses.replace(first, project=own))
         body = {"machine": ident.machine,
                 "sessions": [{"key": ident.key, "tool": ident.tool, "project": ident.project}],
                 "facts": identity.facts()}
@@ -279,40 +264,24 @@ async def _serve(cfg: dict, workspace: Optional[str]) -> None:
             except MCPError:
                 r = None
             if r is not None:
-                return types.ListToolsResult(tools=[*r.tools, JOIN])
+                return types.ListToolsResult(tools=list(r.tools))
             return types.ListToolsResult(tools=[
                 types.Tool(name=n, description=mine or unreachable,
                            input_schema={"type": "object"})
-                for n in FALLBACK_TOOLS] + [JOIN])
+                for n in FALLBACK_TOOLS])
 
         per_session: Dict[str, Relay] = {}  # OpenCode V2: one shim serves every session in a folder
 
         def meta_ident(sid: str) -> identity.Identity:
-            return optin.apply(identity.Identity(
+            return identity.Identity(
                 f"opencode:{sid}", _machine(cfg), "opencode",
                 identity.project_of(os.getcwd()), os.getcwd(),
-                int(os.environ.get("OPENCODE_PID") or os.getppid())))
+                int(os.environ.get("OPENCODE_PID") or os.getppid()))
 
         def session_relay(sid: str, ident: identity.Identity) -> Relay:
             if sid not in per_session or per_session[sid].headers != _headers(cfg, ident):
-                per_session[sid] = Relay(url, _headers(cfg, ident), tg)  # joined or left
+                per_session[sid] = Relay(url, _headers(cfg, ident), tg)
             return per_session[sid]
-
-        async def join(who: Optional[identity.Identity], args: dict) -> types.CallToolResult:
-            """join_team: ask the hub, save the choice here, and speak as it from now on."""
-            if who is None:
-                return _error("kaptyorka: this session is not detected yet; try again")
-            if paths.in_manager_folder(who.cwd):
-                return _error("kaptyorka: the manager session is on the hub already")
-            if await anyio.to_thread.run_sync(offhub.off, who.key):
-                return _error(f"kaptyorka: {offhub.come_back(who.key)}")
-            project = args.get("project") if isinstance(args.get("project"), str) else ""
-            ok, line = await anyio.to_thread.run_sync(optin.join, cfg, who.key, who.pid, project)
-            if ok and found["ident"] is not None and found["ident"].key == who.key:
-                found["ident"] = None
-                await identify()  # found again, with the project it chose (or its own)
-            return types.CallToolResult(content=[types.TextContent(text=line)]) if ok \
-                else _error(line)
 
         async def call_tool(ctx, params) -> types.CallToolResult:
             try:
@@ -330,12 +299,9 @@ async def _serve(cfg: dict, workspace: Optional[str]) -> None:
                 use, who = relay, found["ident"]
             if found["off"]:
                 return _error(NO_MANAGER_CONFIG)
-            if params.name == JOIN.name:
-                return await join(who, dict(params.arguments or {}))
             why = await personal(who)
             if why == paths.NOT_TEAM:
-                why = paths.not_team_help(await anyio.to_thread.run_sync(offhub.load_mine),
-                                         optin.command(who.key) if who else "/hub")
+                why = paths.not_team_help(await anyio.to_thread.run_sync(offhub.load_mine))
             if why:
                 return _error(f"kaptyorka: {why}")
             if (await hidden() if use is relay

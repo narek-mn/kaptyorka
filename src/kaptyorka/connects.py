@@ -9,7 +9,6 @@ the admin's decision (or the shared project) opens anything. Kept out of store.p
 ConnectStore shares the Store's database, lock and clock."""
 from typing import Callable, List, Optional, Tuple
 
-from kaptyorka import paths
 from kaptyorka.store import (RECENT_S, KaptyorkaError, Principal, Store, clean,
                              session_id)
 
@@ -109,16 +108,15 @@ class ConnectStore:
 
     def _where(self, r) -> str:
         """A session for the admin: its name, its person, machine and project."""
-        project = r["project"] if r["project"] != paths.COORDINATOR else "no project"
         return (f"{r['name']} ({self.store._person_name(r['person_id'])}, {r['machine']},"
-                f" {project})")
+                f" {r['project']})")
 
     def _shared_project(self, a, b) -> Optional[str]:
         """Lock held. The registered project both sessions work in, when both people have a
         role in it and neither is a team machine; None otherwise."""
         s = self.store
         p = a["project"]
-        if not p or p != b["project"] or p == paths.COORDINATOR or not s._registered(p):
+        if not p or p != b["project"] or not s._registered(p):
             return None
         if s._is_team(a["person_id"]) or s._is_team(b["person_id"]):
             return None

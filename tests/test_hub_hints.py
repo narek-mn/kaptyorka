@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from kaptyorka import facts, hook, hubstate, offhub, optin, paths, suggest
+from kaptyorka import facts, hook, hubstate, offhub, paths, suggest
 from kaptyorka.adapters.claude import ClaudeAdapter
 from kaptyorka.bridge import install_commands
 from kaptyorka.identity import Identity
@@ -38,7 +38,7 @@ def no_network(monkeypatch):
 def as_session(monkeypatch, key, tool, cwd):
     import os
     monkeypatch.setattr(hook, "identify", lambda machine, workspace=None:
-                        optin.apply(Identity(key, machine, tool, os.path.basename(cwd), cwd)))
+                        Identity(key, machine, tool, os.path.basename(cwd), cwd))
 
 
 # ---- off the hub, in a personal folder ----
@@ -51,7 +51,7 @@ def as_session(monkeypatch, key, tool, cwd):
 ])
 def test_off_line_names_the_target(laptop, prompt, target):
     line = suggest.off_line("claude:s1", prompt)
-    assert f"names {target}" in line and "suggest once" in line and "never switch" in line
+    assert f"names {target}" in line and "say once" in line and "cannot be switched on" in line
 
 
 @pytest.mark.parametrize("prompt", [
@@ -65,13 +65,12 @@ def test_off_line_stays_silent(laptop, prompt):
     assert suggest.off_line("claude:s1", prompt) == ""
 
 
-def test_off_line_says_which_command(laptop):
-    assert "`/hub team proj-a` (this session joins project proj-a)" in \
-        suggest.off_line("claude:s1", "look at proj-a")
-    # not their project, or a person or machine: as a coordinator
-    assert "`/hub team` (this session joins as a coordinator)" in \
-        suggest.off_line("claude:s2", "look at proj-b")
-    assert "`$hub team`" in suggest.off_line("codex:t1", "ask bob")
+def test_off_line_says_where_team_work_belongs(laptop):
+    line = suggest.off_line("claude:s1", "look at proj-a")
+    assert "an agent opened in proj-a's folder" in line and "cannot be switched on" in line
+    # a person or machine: no project to name
+    assert "an agent opened in that team project's folder" in suggest.off_line("codex:t1", "ask bob")
+    assert "hub team" not in line and "coordinat" not in line
 
 
 def test_off_line_once_per_session_per_target(laptop):
@@ -102,7 +101,7 @@ def test_codex_prompt_hook_in_a_personal_folder(laptop, monkeypatch, capsys):
     stdin = json.dumps({"session_id": "t1", "cwd": PERSONAL, "prompt": "ask bob about it"})
     hook.main("codex", "prompt", stdin)
     ctx = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
-    assert ctx.startswith("kaptyorka hub: the user's request names bob") and "$hub team" in ctx
+    assert ctx.startswith("kaptyorka hub: the user's request names bob") and "hub team" not in ctx
 
 
 def test_never_after_hub_off(laptop, monkeypatch, capsys):
@@ -236,8 +235,7 @@ def test_hub_says_state_and_next_commands(laptop):
         "this session is on the hub. Project proj-a; $hub off takes it off; the agent reaches"
         " the team with who and send")
     assert offhub.command([], env, cwd=PERSONAL)[1] == (
-        f"this session stays off the hub: {paths.NOT_TEAM} $hub team <project> puts it on for"
-        " one project (yours: proj-a); $hub team, as a coordinator across projects")
+        f"this session stays off the hub: {paths.NOT_TEAM} {paths.OPEN_IN_TEAM_FOLDER}")
 
 
 # ---- the indicator: reported, and put back at bridge start ----

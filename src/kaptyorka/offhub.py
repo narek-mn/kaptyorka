@@ -19,6 +19,7 @@ session never go off.
 """
 import json
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -184,14 +185,12 @@ def _file(key: str) -> Path:
 
 def rename_machine(old: str, new: str) -> None:
     """The machine got a new name: Cursor's keys contain it, so each folder keeps its /hub off
-    (and a /hub team join) under the new name; nothing comes back on by the rename."""
-    from kaptyorka import optin
-
+    under the new name; nothing comes back on by the rename."""
     was, now = quote(f"cursor:{old}:", safe=""), quote(f"cursor:{new}:", safe="")
-    for d in (_dir(), optin._dir()):
-        for f in d.iterdir():
-            if f.name.startswith(was):
-                f.replace(d / (now + f.name[len(was):]))
+    d = _dir()
+    for f in d.iterdir():
+        if f.name.startswith(was):
+            f.replace(d / (now + f.name[len(was):]))
 
 
 def kept_off(key: str) -> bool:
@@ -247,8 +246,12 @@ def _ended(f: Path, st: Optional[dict]) -> bool:
     return not _alive(st.get("pid"), st.get("start"))
 
 
+OLD_TEAM_DIR = "team"  # older kaptyorka's `/hub team` choices: never read, removed
+
+
 def clean() -> None:
-    """Remove the files of sessions that ended."""
+    """Remove the files of sessions that ended, and what an older kaptyorka's `/hub team` left."""
+    shutil.rmtree(paths.home() / OLD_TEAM_DIR, ignore_errors=True)
     for f in _dir().iterdir():
         st = _load(f)
         if _ended(f, st):
@@ -264,7 +267,7 @@ def save_team(team: Optional[set], keep: set, mine: Optional[list] = None,
     of the workers it started, the team projects its person has a role in (for the help a
     refused call gets), the registered repos' fingerprints ({fingerprint: project}, see
     repos.py) and whether this account is shared (a team machine: every session goes on the
-    hub, see optin.auto), for the shims and hooks of this machine."""
+    hub, see personal()), for the shims and hooks of this machine."""
     body = {"team": None if team is None else sorted(team), "keep": sorted(keep),
             "mine": None if mine is None else sorted(mine), "repos": repos or {},
             "shared": bool(shared)}
@@ -323,13 +326,11 @@ def personal(project: str, cwd: str = "", key: str = "") -> str:
     """Why this session's shim and hooks send nothing ("" when they may): outside the team
     projects (automatically off the hub), or the hub named no team projects yet (an older
     hub). Decided from the bridge's last list; with no file saved yet the hub decides (it
-    refuses such a session too). The manager and the hub's workers are never personal."""
+    refuses such a session too). The manager and the hub's workers are never personal. On a
+    team machine (the hub says the account is shared) no folder is personal: every session
+    there is the team's."""
     if paths.in_manager_folder(cwd):
         return ""
-    if project == paths.COORDINATOR:  # only a session that joined with /hub team says so
-        from kaptyorka import optin
-
-        return "" if optin.get(key) == paths.COORDINATOR or shared_machine() else paths.NOT_TEAM
     if not (paths.home() / TEAM).exists():
         return ""
     team, keep = load_team()
@@ -337,7 +338,7 @@ def personal(project: str, cwd: str = "", key: str = "") -> str:
         return ""
     if team is None:
         return paths.NO_TEAM_LIST
-    return "" if paths.team_name(project) in team else paths.NOT_TEAM
+    return "" if paths.team_name(project) in team or shared_machine() else paths.NOT_TEAM
 
 
 def _tell_now(data: dict) -> None:
@@ -370,52 +371,39 @@ def session_key(environ: Mapping) -> str:
 
 def come_back(key: str) -> str:
     """COME_BACK as that tool types the command ($hub in Codex)."""
-    return COME_BACK.replace("/hub", _where(key))
+    return COME_BACK.replace("/hub", hub_command(key))
 
 
-def _where(key: str) -> str:
-    """How the person types the command in that tool: Codex runs skills with $."""
-    from kaptyorka import optin
-
-    return optin.command(key)
+def hub_command(key: str) -> str:
+    """How the person types /hub in the session's tool: Codex runs skills with $."""
+    return "$hub" if key.startswith("codex:") else "/hub"
 
 
 def command(words: List[str], environ: Mapping = os.environ, cwd: str = "") -> Tuple[int, str]:
-    """`kaptyorka hub [on|off|team [project|off]]`, run by /hub inside a session of any tool:
-    (exit code, line)."""
+    """`kaptyorka hub [on|off]`, run by /hub inside a session of any tool: (exit code, line)."""
     want = " ".join(words).strip().lower()
-    team = bool(words) and words[0].strip().lower() == "team"
     key = session_key(environ)
-    hub = _where(key)
+    hub = hub_command(key)
     if words and words[0].strip().lower() == "overnight":
         return _overnight(key, [w.lower() for w in words[1:]], cwd or os.getcwd())
-    if want not in ("", "on", "off") and not (team and len(words) <= 2):
-        return 1, (f"use {hub}, {hub} on, {hub} off, {hub} team, {hub} team <project>,"
-                   f" {hub} team off, {hub} overnight or {hub} overnight off")
+    if want not in ("", "on", "off"):
+        return 1, f"use {hub}, {hub} on, {hub} off, {hub} overnight or {hub} overnight off"
     if not key:
         return 1, "kaptyorka: /hub works only inside a session of an agent tool"
-    project = words[1].strip() if team and len(words) > 1 else ""
     if not key.startswith("claude:"):
-        return _other(key, "team" if team else want, cwd or os.getcwd(), hub, project)
+        return _other(key, want, cwd or os.getcwd(), hub)
     sid = key.split(":", 1)[1]
     found = session(sid)
     if found is None:
         return 1, "kaptyorka: /hub works only inside a Claude Code session"
     pid, data = found
     bg = data.get("kind") == "bg"
-    if team:
-        if paths.in_manager_folder(data.get("cwd")):
-            return 1, "kaptyorka: the manager session is on the hub already"
-        if decide(sid, pid, data, environ):
-            return 1, f"kaptyorka: {COME_BACK}"
-        return _join(paths.load_config(data.get("cwd")), key, pid, project)
     if want == "":
         if decide(sid, pid, data, environ):
             return 0, COME_BACK
         note = (f" (a background session ignores {ENV}=off; type /hub off to hide it)"
                 if bg and env_off(environ) else "")
-        return 0, _team_note(key, str(data.get("cwd") or ""), f"this session is on the hub{note}",
-                             note)
+        return 0, _team_note(key, str(data.get("cwd") or ""), f"this session is on the hub{note}")
     why = exempt(data)
     if want == "off" and why:
         return 1, f"kaptyorka: {why}"
@@ -428,68 +416,31 @@ def command(words: List[str], environ: Mapping = os.environ, cwd: str = "") -> T
                          "this session is back on the hub; it shows there within 10 seconds")
 
 
-def _join(cfg: dict, key: str, pid: int, project: str) -> Tuple[int, str]:
-    from kaptyorka import optin
-
-    ok, line = optin.join(cfg, key, pid, project)
-    return (0 if ok else 1), line
+TEAM_MACHINE = " (a team machine: every session here is on the hub)"
 
 
-def _team_note(key: str, cwd: str, line: str, note: str = "") -> str:
-    """An "on" line, unless the folder keeps the session off the hub anyway: on or off, as
-    what, for which project, and the commands that make sense now. A session that joined the
-    team (/hub team) says how it joined."""
-    from kaptyorka import optin
+def _team_note(key: str, cwd: str, line: str) -> str:
+    """An "on" line, unless the folder keeps the session off the hub anyway: on or off, for
+    which project, and the commands that make sense now."""
     from kaptyorka.identity import project_of
 
-    hub = _where(key)
+    hub = hub_command(key)
     reach = "the agent reaches the team with who and send"
     project = project_of(cwd) if cwd else ""
-    joined = optin.describe(optin.effective(key, project, cwd))
-    if joined and optin.get(key) is not None:
-        return f"{joined}{note}. {hub} team off leaves the team; {reach}"
-    if joined:
-        return f"{joined}{optin.TEAM_MACHINE}{note}. {hub} off takes this session off; {reach}"
     why = personal(project, cwd, key) if project else ""
     if why == paths.NOT_TEAM:
-        mine = load_mine()
-        yours = f" (yours: {', '.join(mine)})" if mine else ""
-        return (f"this session stays off the hub: {why} {hub} team <project> puts it on for one"
-                f" project{yours}; {hub} team, as a coordinator across projects")
+        return f"this session stays off the hub: {why} {paths.OPEN_IN_TEAM_FOLDER}"
     if why:
         return f"this session stays off the hub: {why}"
     named = f". Project {paths.team_name(project)}" if project else ""
-    return f"{line}{named}; {hub} off takes it off; {reach}"
+    machine = TEAM_MACHINE if shared_machine() else ""
+    return f"{line}{named}{machine}; {hub} off takes it off; {reach}"
 
 
-def _tool_pid(key: str, environ: Mapping = os.environ) -> int:
-    """The process of the tool whose session runs /hub (OpenCode, Codex, Cursor): the nearest
-    ancestor of this process that is that tool; 0 when none is found. A join ends with it."""
-    from kaptyorka import identity
 
-    tool = key.split(":", 1)[0]
-    try:
-        for pid, comm in identity.ancestors(os.getpid()):
-            if identity._tool(pid, comm) == tool:
-                return pid
-    except (OSError, ValueError):
-        pass
-    if tool == "opencode":  # its plugin runs /hub straight from the OpenCode process
-        pid = str(environ.get("OPENCODE_PID") or "")
-        return int(pid) if pid.isdigit() else os.getppid()
-    return 0
-
-
-def _other(key: str, want: str, cwd: str, hub: str, project: str = "") -> Tuple[int, str]:
+def _other(key: str, want: str, cwd: str, hub: str) -> Tuple[int, str]:
     """/hub in OpenCode, Codex or Cursor. Cursor has one key per folder."""
     what = "this folder" if key.startswith("cursor:") else "this session"
-    if want == "team":
-        if paths.in_manager_folder(cwd):
-            return 1, "kaptyorka: the manager session is on the hub already"
-        if kept_off(key):
-            return 1, f"kaptyorka: {what} is off the hub; type {hub} on to come back"
-        pid = _tool_pid(key) if project.lower() != "off" else 0
-        return _join(paths.load_config(cwd), key, pid, project)
     if want == "":
         if kept_off(key):
             return 0, f"{what} is off the hub; type {hub} on to come back"
@@ -527,13 +478,11 @@ def _overnight(key: str, words: List[str], cwd: str) -> Tuple[int, str]:
     if paths.in_manager_folder(cwd):
         return 1, "kaptyorka: the manager session has no overnight mode"
     if overnight.state(sid) is None:
-        from kaptyorka.identity import Identity, project_of
-        from kaptyorka import optin
+        from kaptyorka.identity import project_of
 
         cfg = paths.load_config()
-        ident = optin.apply(Identity(key, cfg.get("machine", ""), "claude-code",
-                                     project_of(cwd), cwd))
+        project = project_of(cwd)
         team = bool(cfg.get("hub") and cfg.get("token")) and not personal(
-            ident.project, cwd, key) and not off(key)
-        overnight.turn_on(sid, ident.project, cwd, team, key, cfg.get("machine", ""), "", "")
+            project, cwd, key) and not off(key)
+        overnight.turn_on(sid, project, cwd, team, key, cfg.get("machine", ""), "", "")
     return 0, "kaptyorka: overnight mode is on for this task. To stop it: /hub overnight off"

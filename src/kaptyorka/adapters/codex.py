@@ -34,10 +34,10 @@ SKILL_MARK = "<!-- written by kaptyorka; it rewrites this file -->"
 SKILL = f"""\
 ---
 name: hub
-description: Show or switch whether this Codex session is on the kaptyorka hub. Type $hub, $hub on, $hub off or $hub team [project|off].
+description: Show or switch whether this Codex session is on the kaptyorka hub. Type $hub, $hub on or $hub off.
 ---
 {SKILL_MARK}
-kaptyorka's prompt hook answers `$hub`, `$hub on`, `$hub off` and `$hub team` before you see them. You see
+kaptyorka's prompt hook answers `$hub`, `$hub on` and `$hub off` before you see them. You see
 this because it did not run. Tell the user, word for word: "kaptyorka: $hub did not run, because
 Codex has not approved the kaptyorka hooks yet; approve them with /hooks and try again."
 Run nothing yourself.

@@ -414,13 +414,10 @@ def test_cli_hub_state_takes_the_opencode_key(joined, tmp_path, monkeypatch, cap
 
 
 @pytest.mark.team_only
-@pytest.mark.parametrize("project", ["", "proj-a"])  # /hub team, /hub team proj-a
-def test_hub_state_joined_opencode_session_in_a_personal_folder(joined, project):
-    from kaptyorka import optin
-
+def test_hub_state_team_machine_opencode_session_in_a_personal_folder(joined):
     put_cache([handle_of(KEY)])
     assert hubstate.state(KEY, cwd="/w/my-notes", spawn=never) == "off"
-    optin.save(KEY, project, os.getpid())
+    offhub.save_team({"proj-a"}, set(), shared=True)  # the hub says: a team machine
     assert hubstate.state(KEY, cwd="/w/my-notes", spawn=never) == "on"
     put_cache([])
     assert hubstate.state(KEY, cwd="/w/my-notes", spawn=never) == "lost"

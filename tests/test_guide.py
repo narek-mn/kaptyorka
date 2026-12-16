@@ -6,7 +6,7 @@ import subprocess
 
 import pytest
 
-from kaptyorka import guide, hook, offhub, optin, paths
+from kaptyorka import guide, hook, offhub, paths
 from kaptyorka.adapters.cursor import CursorAdapter
 from kaptyorka.identity import Identity
 
@@ -38,19 +38,19 @@ def cli_line(line):
 
 def as_session(monkeypatch, key, tool, cwd):
     monkeypatch.setattr(hook, "identify", lambda machine, workspace=None:  # as identify() does
-                        optin.apply(Identity(key, machine, tool, os.path.basename(cwd), cwd)))
+                        Identity(key, machine, tool, os.path.basename(cwd), cwd))
 
 
 # ---- the texts ----
 
-def test_personal_guide_names_their_projects_and_who_switches():
+def test_personal_guide_names_their_projects_and_where_team_work_belongs():
     text = guide.personal("claude:s1", ["proj-a", "proj-b"])
-    assert "/hub team <project> for one project (theirs: proj-a, proj-b)" in text
-    assert "/hub team to coordinate across projects" in text
+    assert "an agent opened in that team project's folder (theirs: proj-a, proj-b)" in text
+    assert "it cannot be switched on" in text
     assert "touches a team project, a teammate, a team machine or the hub" in text
-    assert "suggest once (not every turn)" in text
-    assert "join_team only after they say yes" in text
+    assert "say once (not every turn)" in text
     assert "Say nothing of this for personal work" in text
+    assert "/hub team" not in text and "join_team" not in text and "coordinat" not in text
 
 
 def test_personal_guide_without_a_known_list_or_any_role():
@@ -58,28 +58,26 @@ def test_personal_guide_without_a_known_list_or_any_role():
     assert "no team project role yet; the admin gives roles" in guide.personal("claude:s1", [])
 
 
-def test_codex_says_dollar_hub_and_cursor_says_folder():
-    assert "$hub team <project>" in guide.personal("codex:t1", ["proj-a"])
-    assert "/hub" not in guide.personal("codex:t1", ["proj-a"])
+def test_codex_says_dollar_hub_and_cursor_says_folder(home):
     assert "$hub on" in guide.off("codex:t1")
+    assert "/hub" not in guide.off("codex:t1")
     assert "this folder is off the hub" in guide.off("cursor:box-1:/w/diary")
-    assert "switch this folder yourself" in guide.personal("cursor:box-1:/w/diary", ["proj-a"])
+    assert "nothing from this folder" in guide.on_hub("cursor:box-1:/w/proj-a")
 
 
-def test_off_coordinator_and_team_lines():
+def test_off_and_team_lines(home):
     assert guide.off("claude:s1") == "kaptyorka hub: this session is off the hub; /hub on brings it back."
-    assert "name a project for notes and work" in guide.on_hub("claude:s1", paths.COORDINATOR, True)
-    assert "suggest /hub off" in guide.on_hub("claude:s1", "proj-a", False)
-    assert "suggest /hub team off" in guide.on_hub("claude:s1", "proj-a", True)
+    assert "suggest /hub off" in guide.on_hub("claude:s1")
+    offhub.save_team({"proj-a"}, set(), shared=True)
+    assert "this is a team machine, so this session is on the hub" in guide.on_hub("claude:s1")
 
 
 @pytest.mark.parametrize("key", ["claude:s1", "codex:t1", "opencode:ses_1",
                                  "cursor:box-1:/w/a-very-long-folder-name/" + "x" * 80])
-def test_every_text_stays_under_the_cap(key):
+def test_every_text_stays_under_the_cap(key, home):
     many = [f"proj-{i:03d}-with-a-long-name" for i in range(60)]
     texts = [guide.personal(key, many), guide.personal(key, []), guide.personal(key, None),
-             guide.off(key)] + [guide.on_hub(key, p, j) for p in ("proj-a", paths.COORDINATOR)
-                                for j in (True, False)]
+             guide.off(key), guide.on_hub(key)]
     assert all(0 < len(t) <= guide.CAP for t in texts), [len(t) for t in texts]
     assert "proj-000-with-a-long-name" in texts[0] and texts[0].count(", ...)") == 1
 
@@ -109,7 +107,7 @@ def test_codex_personal_folder_start_gets_the_guide_with_its_state_line(joined, 
     assert out["hookSpecificOutput"]["hookEventName"] == "SessionStart"
     assert out["hookSpecificOutput"]["additionalContext"].startswith(
         "Hub: OFF (personal folder)\nkaptyorka hub: this folder is personal")
-    assert "$hub team <project>" in out["hookSpecificOutput"]["additionalContext"]
+    assert "/hub team" not in out["hookSpecificOutput"]["additionalContext"]
 
 
 def test_opencode_personal_folder_gets_the_guide_with_each_request(joined, monkeypatch, capsys):
@@ -158,8 +156,7 @@ def test_team_folder_start_adds_one_line_to_the_hubs_brief(joined, monkeypatch, 
     monkeypatch.setattr(hook.http, "request", lambda *a, **k: (200, "the brief"))
     as_session(monkeypatch, "claude:s1", "claude-code", TEAM)
     hook.main("claude-code", "start", "")
-    assert capsys.readouterr().out == ("the brief\n\n" + guide.on_hub("claude:s1", "proj-a", False)
-                                       + "\n")
+    assert capsys.readouterr().out == ("the brief\n\n" + guide.on_hub("claude:s1") + "\n")
     hook.main("claude-code", "prompt", "")  # a prompt's brief gets no line
     assert capsys.readouterr().out == "the brief\n"
 
@@ -171,15 +168,16 @@ def test_team_folder_with_the_hub_down_stays_silent(joined, monkeypatch, capsys)
     assert capsys.readouterr().out == ""
 
 
-def test_coordinator_start_gets_the_name_a_project_line(joined, monkeypatch, capsys):
+def test_team_machine_personal_folder_start_is_a_regular_session(joined, monkeypatch, capsys):
+    """A team machine: a folder that is no team project gets the hub's brief, as a team folder
+    does, under its own folder's name."""
+    offhub.save_team({"proj-a", "proj-b"}, set(), mine=["proj-a"], shared=True)
     monkeypatch.setattr(hook.http, "request", lambda *a, **k: (200, "the brief"))
-    optin.save("opencode:ses_1", "", os.getpid())
     as_session(monkeypatch, "opencode:ses_1", "opencode", PERSONAL)
     hook.main("opencode", "start", "")
     out = capsys.readouterr().out
-    assert out.startswith("Hub: ON as a coordinator (no project)\nthe brief\n\n")
-    assert "name a project for notes and work" in out
-    assert "this folder is personal" not in out
+    assert out.startswith("Hub: ON for diary\nthe brief\n\n")
+    assert "this is a team machine" in out and "this folder is personal" not in out
 
 
 def test_cursor_team_folder_start_says_the_line_without_a_hub_call(joined, monkeypatch, capsys):
@@ -188,7 +186,7 @@ def test_cursor_team_folder_start_says_the_line_without_a_hub_call(joined, monke
     hook.main("cursor", "start", json.dumps({"workspace_roots": [TEAM]}))
     assert json.loads(capsys.readouterr().out) == {
         "additional_context": "Hub: ON for proj-a\n"
-        + guide.on_hub(f"cursor:box-1:{TEAM}", "proj-a", False)}
+        + guide.on_hub(f"cursor:box-1:{TEAM}")}
 
 
 # ---- Cursor's user-level sessionStart hook ----

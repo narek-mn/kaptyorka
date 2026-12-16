@@ -84,9 +84,9 @@ def test_an_open_shim_survives_an_upgrade_under_it(tmp_path, monkeypatch):
         params = StdioServerParameters(command=str(env_dir / "bin/kaptyorka"), args=["mcp"],
                                        env=env)
         async with Client(params) as c:
-            assert "join_team" in {t.name for t in (await c.list_tools()).tools}
+            assert "notes_list" in {t.name for t in (await c.list_tools()).tools}
             await anyio.run_process(pip + ["--upgrade", "kaptyorka==0.0.2"])
-            for name, args in (("join_team", {"project": "proj-a"}), ("notes_list", {})):
+            for name, args in (("notes_list", {}),):
                 try:
                     r = await c.call_tool(name, args)
                 except MCPError as e:  # "Internal server error" before the fix

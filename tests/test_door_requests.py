@@ -321,10 +321,10 @@ def test_same_project_needs_both_roles_and_the_project(team):
         "door request #1 filed")
 
 
-def test_a_coordinator_or_other_project_never_opens_by_itself(team):
+def test_an_unregistered_project_never_opens_by_itself(team):
     t = team
     roles(t, "alice", "bob")
-    t.s.heartbeat("box-2", [{"key": "k:bob2", "tool": "codex", "project": "(team)"}],
+    t.s.heartbeat("box-2", [{"key": "k:bob2", "tool": "codex", "project": "diary"}],
                   principal=t.s.authenticate(t.tokens["bob"]), facts={"host": "box-2", "os_user": "bob"})
     out = tool(t, "alice", "door_request", a="", b=t.s.agent("k:bob2").name, why="x")
     assert out.startswith("door request #1 filed")

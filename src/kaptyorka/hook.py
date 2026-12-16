@@ -10,7 +10,7 @@ import time
 from typing import Callable, Dict, List, Optional
 from urllib.parse import urlencode
 
-from kaptyorka import facts, guide, http, offhub, optin, overnight, paths, session_end, suggest
+from kaptyorka import facts, guide, http, offhub, overnight, paths, session_end, suggest
 from kaptyorka.identity import Identity, identify, project_of
 
 TIMEOUT_S = 3
@@ -21,7 +21,6 @@ GIT_S = 1  # the stop hook's own git read, inside TIMEOUT_S
 NO_INDICATOR = ("codex", "cursor", "opencode", "kimi")
 # prompt hooks that get the prompt's text (suggest.py); OpenCode's from kaptyorka's plugin
 PROMPT_TEXT = ("claude-code", "codex", "opencode", "kimi")
-HUB_TEAM_S = 8  # `hub team ...` asks the hub to check the role (optin.JOIN_S) before it saves
 
 # (event, brief) -> what the tool expects on stdout
 FORMATTERS: Dict[str, Callable[[str, str], str]] = {
@@ -65,18 +64,13 @@ def _exe() -> str:
     return me if os.path.basename(me) == "kaptyorka" else shutil.which("kaptyorka") or "kaptyorka"
 
 
-def hub_timeout(words: List[str]) -> float:
-    """How long `kaptyorka hub <words>` may take: a join waits for the hub, on/off/status not."""
-    return HUB_TEAM_S if words and words[0].lower() == "team" else TIMEOUT_S
-
-
 def _hub_line(ident: Identity, words: List[str], run) -> str:
     """What `kaptyorka hub <words>` prints for this session: the same command /hub runs in
     Claude Code and OpenCode, so every tool answers alike. "" when it did not run."""
     env = {k: v for k, v in os.environ.items()
            if k not in ("CLAUDE_CODE_SESSION_ID", offhub.OPENCODE_SESSION)}  # this key decides
     try:
-        r = run([_exe(), "hub", *words], capture_output=True, text=True, timeout=hub_timeout(words),
+        r = run([_exe(), "hub", *words], capture_output=True, text=True, timeout=TIMEOUT_S,
                 cwd=ident.cwd or None, env={**env, offhub.SESSION_KEY: ident.key})
     except Exception:
         return ""
@@ -113,10 +107,10 @@ NIGHT_EVENTS = ("pretool", "permission", "failure", "end")
 def _night_team(sid: str, cwd: str, cfg: dict) -> "tuple[bool, str, str]":
     """(team session, key, project) for overnight mode: team only when on the hub."""
     key = f"claude:{sid}"
-    ident = optin.apply(Identity(key, cfg.get("machine", ""), "claude-code", project_of(cwd), cwd))
+    project = project_of(cwd)
     team = bool(cfg.get("hub") and cfg.get("token")) and not offhub.personal(
-        ident.project, cwd, key) and not offhub.off(key)
-    return team, key, ident.project
+        project, cwd, key) and not offhub.off(key)
+    return team, key, project
 
 
 def _night_prompt(data: dict, cfg: dict) -> "tuple[str, str]":
@@ -267,7 +261,7 @@ def _report_limit(tool: str, data: dict) -> None:
         if not sid or body is None or not cfg.get("hub") or not cfg.get("token"):
             return
         key = f"{tool}:{sid}"
-        ident = optin.apply(Identity(key, cfg.get("machine", ""), tool, project_of(cwd), cwd))
+        ident = Identity(key, cfg.get("machine", ""), tool, project_of(cwd), cwd)
         if offhub.personal(ident.project, cwd, key) or offhub.off(key):
             return
         http.request("POST", f"{cfg['hub']}/api/session-event", cfg["token"], body,
@@ -383,12 +377,10 @@ def _hub_run(tool: str, event: str, data: dict, run=subprocess.run, first: bool 
             cwd = data.get("cwd") or os.getcwd()
             ident = Identity(f"{prefix}:{data['session_id']}", cfg.get("machine", ""), tool,
                              project_of(cwd), cwd)
-            ident = optin.apply(ident)
         elif tool == "cursor" and event == "prompt" and isinstance(workspace, str) and workspace:
             # the same key identify() gives Cursor: its folder names the session
-            ident = optin.apply(Identity(f"cursor:{cfg.get('machine', '')}:{workspace}",
-                                         cfg.get("machine", ""), tool, project_of(workspace),
-                                         workspace))
+            ident = Identity(f"cursor:{cfg.get('machine', '')}:{workspace}",
+                             cfg.get("machine", ""), tool, project_of(workspace), workspace)
         else:
             ident = identify(cfg.get("machine", ""), workspace=workspace)
         if ident is None:
@@ -396,7 +388,7 @@ def _hub_run(tool: str, event: str, data: dict, run=subprocess.run, first: bool 
         if event == "prompt" and tool in ("codex", "cursor", "kimi"):
             words = hub_words(data.get("prompt"))
             if words is not None:  # /hub typed into the chat: answered here, never sent on
-                line = _hub_line(ident, words, run) or f"kaptyorka: {optin.command(ident.key)} did not run"
+                line = _hub_line(ident, words, run) or f"kaptyorka: {offhub.hub_command(ident.key)} did not run"
                 if tool == "kimi":  # a blocked prompt leaves Kimi 2.8.1's TUI stuck: never block
                     return json.dumps({"message": f"{line}\n(kaptyorka answered this /hub"
                                                   " command; there is nothing to do: reply with"
@@ -445,11 +437,8 @@ def _hub_run(tool: str, event: str, data: dict, run=subprocess.run, first: bool 
                 offhub.started(sid, *found, os.environ)
         if offhub.off(ident.key):  # kept off the hub: nothing is sent, only its one line
             return _local(fmt, event, head(guide.off(ident.key) if guided else "", True), shown)
-        # joined with /hub team, or a team machine's coordinator: nothing of its folder is sent
-        joined = optin.get(ident.key) is not None or ident.project == paths.COORDINATOR
         if tool == "cursor" and event == "start":  # its brief comes with tool calls, not here
-            return _local(fmt, event, head(guide.on_hub(ident.key, ident.project, joined), False),
-                          shown)
+            return _local(fmt, event, head(guide.on_hub(ident.key), False), shown)
 
         deadline = time.monotonic() + TIMEOUT_S  # one budget for all calls of this hook
 
@@ -461,8 +450,7 @@ def _hub_run(tool: str, event: str, data: dict, run=subprocess.run, first: bool 
         reason = ""
         if stop:
             query = ""
-            if tool in ("claude-code", "codex", "kimi") and not joined:
-                # a session that joined the team sends nothing of its folder
+            if tool in ("claude-code", "codex", "kimi"):
                 query = _git_query(data.get("cwd") or os.getcwd(), run, deadline)
             status, check = get("/api/done-check" + query)
             if status == 200 and isinstance(check, dict) and check.get("decision") == "block":
@@ -477,10 +465,10 @@ def _hub_run(tool: str, event: str, data: dict, run=subprocess.run, first: bool 
         if first:  # Kimi's first prompt: the start brief, then what waits for it
             status, start = get("/api/brief?event=start")
             if status == 200 and isinstance(start, str) and start:
-                brief = "\n\n".join(p for p in (start + "\n\n" + guide.on_hub(
-                    ident.key, ident.project, joined), brief) if p)
+                brief = "\n\n".join(p for p in (start + "\n\n" + guide.on_hub(ident.key),
+                                                 brief) if p)
         if brief and event == "start":
-            brief += "\n\n" + guide.on_hub(ident.key, ident.project, joined)
+            brief += "\n\n" + guide.on_hub(ident.key)
         hints = suggest.on_lines(ident.key, prompt) if prompt else ""
         brief = "\n\n".join(p for p in (reason, head(brief, False) if brief else "", hints) if p)
         if shown:

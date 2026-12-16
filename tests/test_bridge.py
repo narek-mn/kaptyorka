@@ -1005,7 +1005,7 @@ def test_renamed_only_follows_an_automatic_name(monkeypatch):
 
 
 def test_own_token_follows_a_new_host_name_and_keeps_the_device(hub, home, monkeypatch):
-    from kaptyorka import offhub, optin, paths
+    from kaptyorka import offhub, paths
 
     person = hub.store.person_create("alice")
     token = hub.store.device_add(person, "alice@box-old")
@@ -1016,9 +1016,8 @@ def test_own_token_follows_a_new_host_name_and_keeps_the_device(hub, home, monke
     b = Bridge(dict(conf), [a], bridge_mod.log)
     b.heartbeat()
     assert hub.store.online()[0].machine == "alice@box-old"
-    # the laptop is renamed; a Cursor folder was off the hub and one had joined the team
+    # the laptop is renamed; a Cursor folder was off the hub
     offhub.switch_key("cursor:alice@box-old:/w/notes", True)
-    optin.save("cursor:alice@box-old:/w/plans", "proj-a", os.getpid())  # a live Cursor
     computer(monkeypatch, "box-new")
     b.heartbeat()  # the hub's answer says the token is the machine's own: renamed now
     assert b.cfg["machine"] == "alice@box-new" == paths.load_config()["machine"]
@@ -1029,7 +1028,6 @@ def test_own_token_follows_a_new_host_name_and_keeps_the_device(hub, home, monke
     assert [d["host"] for d in devices] == ["box-new"]  # one device, the same token
     assert offhub.kept_off("cursor:alice@box-new:/w/notes")  # still off: nothing came back on
     assert not offhub.kept_off("cursor:alice@box-old:/w/notes")
-    assert optin.get("cursor:alice@box-new:/w/plans") == "proj-a"
 
 
 def test_a_legacy_token_keeps_its_name(hub, home, monkeypatch):

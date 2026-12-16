@@ -53,7 +53,7 @@ LOCK_GRACE_S = 5  # Kimi lets a session's lock go 3 s after it went idle
 GONE_KEEP_S = 600  # an ended session is told to the hub (ended_keys) for this long
 PRUNE_S = 86400  # records of ended sessions are deleted after this long
 SUB_KEEP_S = 3600  # a subagent whose end was never heard is forgotten after this long
-HOOK_TIMEOUT_S = 10  # Kimi's per-hook timeout; ours answer within hook.TIMEOUT_S (/hub team 8 s)
+HOOK_TIMEOUT_S = 10  # Kimi's per-hook timeout; ours answer within hook.TIMEOUT_S
 # (Kimi hook event, our command name). Each one keeps the session's record current; the
 # prompt hook also answers /hub and brings the hub's messages and start brief, the stop hook
 # delivers what waits for the session.

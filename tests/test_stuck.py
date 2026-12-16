@@ -85,7 +85,7 @@ def test_texts():
                     " b1 (`sleep 9`) has printed nothing for 1 h. A message reaches it, yet it has"
                     " not answered the hub's question 30 min ago. To stop it:"
                     " `claude stop abcdef12` on box-1.")
-    bare = {"kind": "task", "age": 2100.0, "task": {"id": "b1", "command": ""}}  # a coordinator's
+    bare = {"kind": "task", "age": 2100.0, "task": {"id": "b1", "command": ""}}  # no command
     assert stuck.wake_text(bare).startswith(
         "kaptyorka: your background task b1 has printed nothing for 35 min. Check")
     assert "its background task b1 has printed nothing for 35 min. A message" in \

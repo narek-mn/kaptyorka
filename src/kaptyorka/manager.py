@@ -294,7 +294,7 @@ with the person or session and the request id. Then save your task list with \
 # Tools the hub lists for everyone that refuse the manager: the admin's own.
 ADMIN_ONLY = {"knock": "ask another person's session to open a door",
               "answer": "answer a knock", "door_decide": "decide a door request"}
-NOT_YOURS = {"join_team"}  # the shim's own, for sessions outside a team folder
+NOT_YOURS: set = set()  # the shim's own tools, if it adds any
 # Tools everyone has that the hub refuses from the manager, and what it does instead.
 REFUSED = {"work": "start a worker yourself; ask the person's own session to call `work`, or"
                    " resume a session with `resume_session`"}

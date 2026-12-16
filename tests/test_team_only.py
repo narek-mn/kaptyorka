@@ -90,12 +90,66 @@ def test_heartbeat_drops_personal_sessions_folders_and_git(team):  # noqa: F811
     assert [g["subject"] for g in git] == ["ok"]
 
 
+def device_of(team, who):  # noqa: F811
+    return team.store.authenticate(team.tokens[who]).device_id
+
+
+def test_a_team_machine_reports_any_folder_as_a_regular_session(team):  # noqa: F811
+    """The hub's own record says the device is shared: its sessions are on the hub in any
+    folder, with their folder and git facts, and their tools work."""
+    register(team, "proj-a")
+    team.store.device_set_shared(device_of(team, "alice"), True, by="admin")
+    beat(team, "alice", {
+        "sessions": [{"key": "k:d1", "tool": "codex", "project": "diary", "cwd": "/w/diary"}],
+        "facts": {"host": "box-1", "os_user": "alice", "git": {
+            "/w/diary": {"branch": "main", "subject": "plan"}}}})
+    row = team.store.agent("k:d1")
+    assert row is not None and row.project == "diary" and row.cwd == "/w/diary"
+    with team.store.lock:
+        git = team.store.db.execute("SELECT subject FROM git_facts").fetchall()
+    assert [g["subject"] for g in git] == ["plan"]
+    run(call(client(team, "alice"), ident("k:d1", "box-1", project="diary"), "status",
+             text="planning"))
+    assert team.store.agent("k:d1").status == "planning"
+    assert admin_ops.purge_personal(team.store)["agents"] == 0  # a hub restart keeps it
+
+
+def test_a_bridge_claim_never_makes_a_device_shared(team):  # noqa: F811
+    """Not shared on the hub: a non-team folder is dropped, whatever the bridge sends."""
+    register(team, "proj-a")
+    beat(team, "alice", {"shared": True, "sessions": [
+        {"key": "k:d1", "tool": "codex", "project": "diary", "cwd": "/w/diary", "shared": True}]})
+    assert team.store.agent("k:d1") is None
+    assert call_error(client(team, "alice"), ident("k:d1", "box-1", project="diary"),
+                      "who").startswith("Error executing tool who: " + NOT_TEAM)
+
+
+def test_a_personal_laptops_device_never_reports_a_personal_folder(team):  # noqa: F811
+    """A personal laptop's device is never shared, even with the flag set behind the hub's
+    back, so a non-team folder from it is dropped (it may reach only its box calls anyway)."""
+    register(team, "proj-a")
+    dev = device_of(team, "alice")  # Store.lock is not reentrant: read it before
+    with team.store.lock:
+        team.store.db.execute("UPDATE devices SET mode='personal', shared=1 WHERE id=?", (dev,))
+    assert team.store.authenticate(team.tokens["alice"]).shared is False
+    http.request("POST", team.hub.url + "/bridge/heartbeat", team.tokens["alice"],
+                 {"machine": "box-1", "sessions": [
+                     {"key": "k:d1", "tool": "codex", "project": "diary", "cwd": "/w/diary"}]})
+    assert team.store.agent("k:d1") is None
+
+
+def test_the_join_team_route_is_gone(team):  # noqa: F811
+    status, _ = http.request("POST", team.hub.url + "/bridge/join-team", team.tokens["alice"],
+                             {"project": ""})
+    assert status == 404
+
+
 def test_brief_and_upload_refuse_a_personal_folder(team):  # noqa: F811
     h = {f"X-Kaptyorka-{k.capitalize()}": v
          for k, v in ident("k:diary", "box-1", project="diary").items()}
     status, body = http.request("GET", team.hub.url + "/api/brief?event=start",
                                 team.tokens["alice"], headers=h)
-    assert status == 400 and body.startswith(NOT_TEAM) and "/hub team" in body
+    assert status == 400 and body.startswith(NOT_TEAM) and "team project's folder" in body
     status, body, _ = http.request_raw("POST", team.hub.url + "/api/files", team.tokens["alice"],
                                        b"secret", {**h, "X-File-Name": "a.txt"})
     assert status == 403
@@ -276,11 +330,44 @@ def test_shim_refuses_a_personal_folder_locally(hub, home, monkeypatch):
     async def go():
         async with shim(home, hub.url, diary) as c:
             tools = (await c.list_tools()).tools
-            assert tools and all(t.description == NOT_TEAM for t in tools if t.name != "join_team")
-            r = await c.call_tool("notes_write", {"topic": "t", "text": "x"})
-            assert r.is_error and NOT_TEAM in text(r)
+            assert tools and all(t.description == NOT_TEAM for t in tools)
+            assert "join_team" not in {t.name for t in tools}
+            for tool, args in (("notes_write", {"topic": "t", "text": "x"}),
+                               ("join_team", {"project": ""}), ("join_team", {"project": "proj-a"})):
+                r = await c.call_tool(tool, args)
+                assert r.is_error and NOT_TEAM in text(r) and "join_team" not in text(r)
     anyio.run(go)
     assert hub.store.agent("claude:9") is None
+
+
+def test_an_old_hub_team_choice_never_puts_a_personal_folder_on(home, quiet, monkeypatch):
+    """A laptop that joined a session with an older kaptyorka's `/hub team`: the choice is
+    never read, the bridge reports nothing of that folder and its first heartbeat removes it."""
+    old = paths.home() / "team"
+    old.mkdir()
+    (old / "codex%3Ad").write_text(json.dumps({"project": "", "pid": os.getpid(), "start": None}))
+    (old / "codex%3Aw").write_text(json.dumps({"project": "proj-a", "pid": os.getpid(),
+                                               "start": None}))
+    offhub.save_team({"proj-a"}, set())
+    hub = Answers(monkeypatch, {"team": ["proj-a"], "keep": [], "projects": ["proj-a"]})
+    Bridge({"hub": "http://h", "token": "t", "machine": "box-1"}, [sessions()],
+           bridge_mod.log).heartbeat()
+    body = hub.bodies[-1]
+    assert reported(body) == ["codex:a", "codex:m", "codex:t"]
+    assert "diary" not in json.dumps(body) and "scratch" not in json.dumps(body)
+    assert not old.exists()
+
+
+def test_hub_team_cannot_put_a_personal_folder_on(home, monkeypatch):
+    paths.save_config({"hub": "http://h", "token": "t", "machine": "pc"})
+    offhub.save_team({"proj-a"}, set())
+    monkeypatch.setattr(http, "request", lambda *a, **k: pytest.fail("no hub call"))
+    for key, hub in (("codex:t1", "$hub"), ("opencode:ses_1", "/hub")):
+        env = {offhub.SESSION_KEY: key}
+        for words in (["team"], ["team", "proj-a"]):
+            code, line = offhub.command(words, env, cwd="/w/diary")
+            assert code == 1 and line.startswith(f"use {hub}, {hub} on")
+        assert offhub.personal("diary", "/w/diary", key) == NOT_TEAM
 
 
 def test_hooks_send_nothing_in_a_personal_folder(home, monkeypatch):

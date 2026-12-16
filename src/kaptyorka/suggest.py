@@ -5,7 +5,8 @@ projects from the bridge's team.json, the teammates and team machines the person
 the hub-state cache (hubstate.refresh, from the hub's own feed).
 
 - Off the hub in a personal folder (not switched off on purpose, not on a team machine), the
-  prompt names a team project, a team machine or a teammate: suggest /hub team [project].
+  prompt names a team project, a team machine or a teammate: say team work belongs in an agent
+  opened in that project's folder.
 - On the hub, the prompt asks about another session's or teammate's work: who and send; it asks
   to run work on a team machine: work(project, task, machine=...).
 Names match as whole words, case-insensitive, 3 characters or more. Prompts the agent tool
@@ -95,15 +96,11 @@ def off_line(key: str, prompt: str) -> str:
     target = (projects or others or [""])[0]
     if not target or not _once(key, target):
         return ""
-    from kaptyorka import optin
-
-    hub = optin.command(key)
-    mine = offhub.load_mine() or []
-    how = (f"`{hub} team {target}` (this session joins project {target})"
-           if projects and target in mine else f"`{hub} team` (this session joins as a coordinator)")
+    where = f"{target}'s folder" if projects else "that team project's folder"
     return (f"{HEAD}the user's request names {target}, but this session is off the hub (personal"
-            f" folder). If the request is about that, suggest once, in one line, that they type"
-            f" {how}; never switch it yourself. Otherwise ignore this.")
+            f" folder; it cannot be switched on). If the request is about that, say once, in one"
+            f" line, that team work belongs in an agent opened in {where}: on a team machine, or"
+            f" their own copy (the box). Otherwise ignore this.")
 
 
 def on_lines(key: str, prompt: str) -> str:

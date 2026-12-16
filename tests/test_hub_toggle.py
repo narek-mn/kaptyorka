@@ -60,7 +60,7 @@ def test_codex_lines_name_its_dollar_command(home):
     assert "$hub on brings it back" in offhub.command(["off"], env, cwd="/w/proj-a")[1]
     assert offhub.command([], env, cwd="/w/proj-a")[1].endswith("type $hub on to come back")
     assert offhub.command(["maybe"], env) == (
-        1, "use $hub, $hub on, $hub off, $hub team, $hub team <project>, $hub team off, $hub overnight or $hub overnight off")
+        1, "use $hub, $hub on, $hub off, $hub overnight or $hub overnight off")
 
 
 def test_cursor_switches_its_folder(home):
@@ -71,7 +71,7 @@ def test_cursor_switches_its_folder(home):
 
 def test_bad_words_and_no_session(home):
     assert offhub.command(["sideways"], OC) == (
-        1, "use /hub, /hub on, /hub off, /hub team, /hub team <project>, /hub team off, /hub overnight or /hub overnight off")
+        1, "use /hub, /hub on, /hub off, /hub overnight or /hub overnight off")
     assert offhub.command(["off"], {})[0] == 1
 
 
@@ -86,8 +86,7 @@ def test_a_personal_folder_says_it_stays_off(home):
     offhub.save_team({"proj-a"}, set())
     assert offhub.command([], OC, cwd="/w/proj-a") == (0, "this session is on the hub. Project proj-a; /hub off takes it off; the agent reaches the team with who and send")
     code, line = offhub.command([], OC, cwd="/w/mine")
-    assert line == (f"this session stays off the hub: {paths.NOT_TEAM} /hub team <project> puts"
-                    " it on for one project; /hub team, as a coordinator across projects")
+    assert line == f"this session stays off the hub: {paths.NOT_TEAM} {paths.OPEN_IN_TEAM_FOLDER}"
 
 
 def test_gone_told_and_clean_for_keyed_files(home, monkeypatch):
@@ -249,18 +248,18 @@ def test_hook_hub_says_so_when_the_cli_fails(joined, monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["reason"] == "kaptyorka: $hub did not run"  # Codex's own word
 
 
-def test_codex_dollar_hub_team_gets_the_join_time(joined, monkeypatch, capsys):
+def test_codex_dollar_hub_team_is_refused_like_any_unknown_word(joined, monkeypatch, capsys):
     seen = []
 
     def cli(argv, **kw):
         seen.append((argv[1:], kw["timeout"], kw["env"].get(offhub.SESSION_KEY)))
-        return subprocess.CompletedProcess(argv, 0, "this session joined proj-a\n", "")
+        return subprocess.CompletedProcess(argv, 1, "use $hub, $hub on, $hub off\n", "")
     stdin = json.dumps({"session_id": "t-1", "cwd": "/w/notes", "prompt": "$hub team proj-a"})
     monkeypatch.setattr(hook.http, "request", lambda *a, **k: pytest.fail("no hub call"))
     hook.main("codex", "prompt", stdin, run=cli)
     out = json.loads(capsys.readouterr().out)
-    assert out["decision"] == "block" and out["reason"] == "this session joined proj-a"
-    assert seen == [(["hub", "team", "proj-a"], hook.HUB_TEAM_S, "codex:t-1")]
+    assert out["decision"] == "block" and out["reason"] == "use $hub, $hub on, $hub off"
+    assert seen == [(["hub", "team", "proj-a"], hook.TIMEOUT_S, "codex:t-1")]
 
 
 def test_an_off_opencode_session_hook_says_only_its_line(joined, monkeypatch, capsys):

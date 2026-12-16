@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional
 from urllib.parse import urlencode
 
-from kaptyorka import __version__, compat, facts, http, identity, left, limits, offhub, optin, orders, overnight, paths, repos, skills_sync, stuck, tls, usage
+from kaptyorka import __version__, compat, facts, http, identity, left, limits, offhub, orders, overnight, paths, repos, skills_sync, stuck, tls, usage
 from kaptyorka.adapters.base import LOGIN_COMMANDS, TOOL_NAMES, Adapter, write_atomic
 from kaptyorka.launch import LaunchError, Launcher
 
@@ -236,35 +236,25 @@ class Bridge:
         # dropped on the next heartbeat, never left showing as offline
         gone = offhub.gone()
         team, keep = self._team()
+        shared = offhub.shared_machine()  # a team machine: every session is the team's
 
         def personal(s) -> bool:
             """Outside the team projects: never reported, like a session switched off. With
-            no list from the hub yet, only the manager and the hub's workers are reported.
-            A session that joined the team (/hub team) is reported as it chose."""
+            no list from the hub yet, only the manager and the hub's workers are reported. On
+            a team machine (the hub says the account is shared) every session is the team's."""
             return not (paths.in_manager_folder(s.cwd) or s.key in keep
-                        or (s.key in joined and s.project == paths.COORDINATOR)
-                        or (team is not None and paths.team_name(s.project) in team))
-        joined = dict(optin.joined())
+                        or (team is not None and (shared or paths.team_name(s.project) in team)))
 
-        def as_joined(s):
-            """A joined session with its chosen project and nothing of its folder: no path, so
-            no git facts or folder list for it either. Any other session's project comes from
-            its folder's name or, when that is no team project, its git remote."""
-            if s.key not in joined:
-                project = repos.resolve(s.project, s.cwd, team, self._repos) if s.cwd else s.project
-                if not optin.auto(s.key, project, s.cwd):
-                    return s if project == s.project else replace(s, project=project)
-                joined[s.key] = paths.COORDINATOR  # a team machine: every session is on the hub
-            coordinator = joined[s.key] == paths.COORDINATOR
-            # a task's command usually names paths: only its id and silence go
-            tasks = None if s.tasks is None else [{**t, "command": ""} for t in s.tasks]
-            return replace(s, project=joined[s.key], cwd="", tasks=tasks,
-                           label=s.label or (optin.LABEL if coordinator and not s.title else ""))
+        def resolved(s):
+            """The session's project from its folder's name or, when that is no team project,
+            its git remote."""
+            project = repos.resolve(s.project, s.cwd, team, self._repos) if s.cwd else s.project
+            return s if project == s.project else replace(s, project=project)
         sessions, tools, objs, shown, held, refused = [], [], [], [], False, {}
         ended: set = set()  # sessions an adapter knows ended (OpenCode: a window let go of them)
         for a in self.adapters:
             try:
-                got = [as_joined(s) for s in a.sessions()]
+                got = [resolved(s) for s in a.sessions()]
                 off = set(getattr(a, "off_keys", set()))  # kept off the hub: never reported
                 off |= {s.key for s in got if offhub.kept_off(s.key)}  # the other tools' /hub off
                 mine = {s.key for s in got if personal(s)}

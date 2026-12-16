@@ -14,8 +14,8 @@ MANAGER_MCP = "mcp.json"  # in its folder, passed with --mcp-config
 MANAGER_TMUX = "kaptyorka-manager"  # the tmux session the manager runs in
 WORKTREE = re.compile(r"--\d+$")  # a `<folder>--N` worktree belongs to its base folder's project
 NOT_TEAM = "This folder isn't a team project, so nothing from it goes to the hub."
-COORDINATOR = "(team)"  # the project of a session that joined with /hub team: no project
-# (never a registered name: PROJECT_NAME has no brackets)
+OPEN_IN_TEAM_FOLDER = ("To work for the team, open the agent in that team project's folder: on a"
+                       " team machine, or your own copy of it (the box).")
 
 
 # Why the bridge could not push a message, as its sender may see it: a short fixed reason,
@@ -64,17 +64,13 @@ def update_reason(error: str) -> str:
     return UPDATE_FAILED
 
 
-def not_team_help(projects, hub: str = "/hub") -> str:
-    """The refusal a tool call outside a team folder gets: how to join, for the agent to
-    offer, never to do on its own. `projects`: the person's team projects, None when unknown."""
-    have = (f" (you have: {', '.join(projects)})" if projects
-            else " (you have no role in a team project yet; the admin gives roles)"
+def not_team_help(projects) -> str:
+    """The refusal a tool call outside a team folder gets: where to open the agent instead.
+    `projects`: the person's team projects, None when unknown."""
+    have = (f" Their team projects: {', '.join(projects)}." if projects
+            else " They have no role in a team project yet; the admin gives roles."
             if projects is not None else "")
-    return (NOT_TEAM + f" If this session works for the team, run {hub} team (to coordinate"
-            f" across projects) or {hub} team <project>" + have + ", or open the agent in your"
-            " copy of that project. Agent: offer this to the user and wait for their answer;"
-            " never switch on your own. With their yes you may call join_team(project) instead"
-            " (project \"\" to coordinate).")
+    return f"{NOT_TEAM} {OPEN_IN_TEAM_FOLDER}{have} Agent: tell the user; nothing here switches it."
 NO_TEAM_LIST = ("the hub has not sent its team project list yet, so nothing goes to it;"
                 " if this lasts, the hub needs updating.")
 

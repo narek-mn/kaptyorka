@@ -212,9 +212,8 @@ INSTRUCTIONS = (
     "decide(project, text) records one decision. "
     "rules() reads the team rules; propose_rule(text, evidence) suggests one after your person "
     "corrected you twice; conflict(rule_a, rule_b) reports two rules that clash. "
-    "Only sessions in a team project's folder use the hub: in any other folder every tool "
-    "refuses, and nothing from it reaches the hub, until the user puts the session on the team "
-    "with /hub team [project] (or join_team, only when the user asked)."
+    "Only sessions in a team project's folder use the hub (on a team machine, every session): "
+    "in any other folder every tool refuses, and nothing from it reaches the hub."
 )
 WHO_DOC = (
     "Online sessions you may reach: when the team is open (the default) every team session, "
@@ -227,8 +226,7 @@ SEND_DOC = (
     "A name that matches sessions of more than one person is refused with the list: ask your "
     "person which one. file: the local path of one file to attach (png jpg gif webp svg txt md "
     "log json csv pdf, up to 5 MB). " + SEND_RULE)
-NAME_A_PROJECT = ("this session coordinates across projects, so name the project:"
-                  " work(project, task) with one of your projects")
+NAME_A_PROJECT = "name the project: work(project, task) with one of your projects"
 
 
 def opencode_reminder(ms, key: str, principal, now: float, project: Optional[str] = None) -> str:
@@ -324,14 +322,21 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
             return None
         return SIGN_IN_FIRST
 
+    def team_machine(principal: Optional[Principal]) -> bool:
+        """The hub's own record says the device is shared (a team machine): every session on
+        it is the team's, in any folder. Never a personal laptop's device, never the 0.1
+        shared token, and never anything the bridge says."""
+        return principal is not None and principal.shared and not principal.legacy
+
     def on_hub(project: str, key: str, principal: Optional[Principal] = None) -> bool:
         """Only sessions in a registered project's folder reach the hub, besides the manager
-        (its account, or a session row already its own) and the workers the hub started."""
+        (its account, or a session row already its own), the workers the hub started and every
+        session of a team machine."""
         manager_id = mm.person_id()
         if principal is not None and manager_id is not None and principal.person_id == manager_id:
             return True
-        if project == paths.COORDINATOR:  # joined with /hub team: its person's, no project
-            return principal is not None and not principal.legacy
+        if team_machine(principal):
+            return True
         if store.team_project(project) or key in ws.live_keys():
             return True
         return manager_id is not None and ws.session_person(key) == manager_id
@@ -1528,7 +1533,7 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
             raise KaptyorkaError(ON_SHARED)
         if principal.role == "manager":
             raise KaptyorkaError(MANAGER_NO_WORK)
-        if not project.strip() or project == paths.COORDINATOR:
+        if not project.strip():
             raise KaptyorkaError(NAME_A_PROJECT)
         if ws.archived(project):
             raise KaptyorkaError(REMOVED.format(project=project))
@@ -1875,11 +1880,7 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
         # an older or changed bridge may still report sessions of personal folders: dropped
         body["sessions"] = [s for s in body["sessions"]
                             if on_hub(str(s.get("project") or ""), str(s.get("key") or ""))
-                            or (s.get("project") == paths.COORDINATOR and principal is not None
-                                and not principal.legacy)]
-        for s in body["sessions"]:
-            if s.get("project") == paths.COORDINATOR:
-                s["cwd"] = ""  # a coordinator has no folder on the hub
+                            or team_machine(principal)]
         kept = {s.get("cwd") for s in body["sessions"] if s.get("cwd")}
         if isinstance(body.get("folders"), dict):
             body["folders"] = {p: f for p, f in body["folders"].items()
@@ -1958,25 +1959,6 @@ def build_app(store: Store, manager_url: str = "") -> Starlette:
                              if own else None,
                              # "team" or "hub": send the machine facts its events need
                              "machine_facts": mev.scope(principal.device_id) if own else None})
-
-    @server.custom_route("/bridge/join-team", methods=["POST"])
-    @_bad_request
-    async def bridge_join_team(request: Request) -> Response:
-        """/hub team [project] asks first: a project needs the person's role in it (an admin
-        has every one) and the project registered; no project (a coordinator) needs a person."""
-        body = await request.json()
-        project = str(body.get("project") or "").strip()
-        principal = request.scope["state"]["principal"]
-        if principal.legacy:
-            return PlainTextResponse(OWN_TOKEN, status_code=403)
-        mine = team_projects_of(principal)
-        if project and project not in mine:
-            listed = ", ".join(mine) if mine else "none yet; the admin gives roles"
-            why = (f"{project} is not a team project" if not store.team_project(project)
-                   or paths.team_name(project) != project
-                   else f"you have no role in {project}")
-            return PlainTextResponse(f"{why}; your projects: {listed}", status_code=403)
-        return JSONResponse({"project": project, "projects": mine})
 
     @server.custom_route("/bridge/poll", methods=["GET"])
     @_bad_request

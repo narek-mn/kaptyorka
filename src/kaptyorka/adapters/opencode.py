@@ -126,11 +126,11 @@ export const Kaptyorka = async ({ directory, client }) => {
       return "";
     }
   };
-  // /hub: `kaptyorka hub [on|off|team [project|off]]` for this session, shown as a toast and as the command's text
+  // /hub: `kaptyorka hub [on|off]` for this session, shown as a toast and as the command's text
   const hub = async (sessionID, words) => {
     let line, ok = true;
     try {
-      line = await run(sessionID, ["hub", ...words], words[0] === "team" ? 8000 : 4000);  // a join waits for the hub
+      line = await run(sessionID, ["hub", ...words], 4000);
     } catch (e) {
       line = String(e.stdout || "").trim() || "kaptyorka: /hub did not run";
       ok = false;
@@ -168,7 +168,7 @@ const SAY = "Tell the user the line above, word for word, and nothing else.";
 COMMAND_MARK = "<!-- written by kaptyorka; it rewrites this file -->"
 COMMAND = f"""\
 ---
-description: Show or switch whether this session is on the kaptyorka hub ([on|off|team [project|off]])
+description: Show or switch whether this session is on the kaptyorka hub ([on|off])
 ---
 {COMMAND_MARK}
 kaptyorka: /hub did not run, because kaptyorka's OpenCode plugin did not answer. Restart
@@ -257,9 +257,9 @@ export default {
         where(sid), 4000);
       setState((d) => { d.words[sid] = r.ok ? r.out : ""; });
     };
-    // `kaptyorka hub [on|off|team [project|off]]` for this session, shown as a toast
+    // `kaptyorka hub [on|off]` for this session, shown as a toast
     const hub = async (sid, words) => {
-      const r = await run(["hub", ...words], sid, where(sid), words[0] === "team" ? 8000 : 4000);
+      const r = await run(["hub", ...words], sid, where(sid), 4000);
       const line = r.out || "kaptyorka: /hub did not run";
       ctx.ui.toast.show({ title: "kaptyorka hub", message: line, duration: 8000,
         variant: !r.ok ? "error" : /off the hub/.test(line) ? "warning" : "success" });
@@ -295,7 +295,7 @@ export default {
       commands: [{
         id: "kaptyorka.hub",
         title: "kaptyorka hub",
-        description: "Show or switch whether this session is on the kaptyorka hub ([on|off|team [project|off]])",
+        description: "Show or switch whether this session is on the kaptyorka hub ([on|off])",
         slash: { name: "hub", arguments: true },
         run: async (input) => {
           const route = ctx.ui.router.current();
