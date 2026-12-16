@@ -57,8 +57,9 @@ def spawn(tmp_path, orca_cli):
             full.update(ORCA_STRUCTURED_SESSION="1", ORCA_AGENT_SESSION_ID=CHAT,
                         ORCA_CLI_COMMAND=str(orca_cli()))
         cmd = [sys.executable, FAKE, *args]
-        if argv0:  # a wrapper's `exec -a NAME node index.js` (cursor-agent)
-            cmd = ["bash", "-c", f'exec -a {argv0} "$0" "$@"', *cmd]
+        if argv0:  # a wrapper's `exec -a NAME node index.js` (cursor-agent). Not Python: a
+            # Python on the macOS CI runner did not keep the name (argv[0]); bash keeps it.
+            cmd = ["/bin/bash", "-c", f'exec -a {argv0} /bin/bash -c "echo ready; sleep 600 & wait"']
         p = subprocess.Popen(cmd, cwd=cwd, env=full, stdout=subprocess.PIPE)
         kids.append(p)
         assert p.stdout.readline().strip() == b"ready"

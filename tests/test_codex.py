@@ -46,6 +46,7 @@ def fake_codex(codex_home):
 
 
 def no_daemon_start(monkeypatch):
+    monkeypatch.setattr(codex, "_codex_pids", lambda: [])  # no Orca chats: only the daemon's runs
     runs = []
     monkeypatch.setattr(codex.subprocess, "run", lambda *a, **kw: runs.append(a[0]) or
                         codex.subprocess.CompletedProcess(a[0], 0, "", ""))
