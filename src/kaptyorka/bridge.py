@@ -259,7 +259,7 @@ class Bridge:
             # a task's command usually names paths: only its id and silence go
             tasks = None if s.tasks is None else [{**t, "command": ""} for t in s.tasks]
             return replace(s, project=joined[s.key], cwd="", tasks=tasks,
-                           label=s.label or (optin.LABEL if coordinator else ""))
+                           label=s.label or (optin.LABEL if coordinator and not s.title else ""))
         sessions, tools, objs, shown, held, refused = [], [], [], [], False, {}
         ended: set = set()  # sessions an adapter knows ended (OpenCode: a window let go of them)
         for a in self.adapters:

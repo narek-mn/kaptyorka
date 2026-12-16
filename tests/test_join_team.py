@@ -198,7 +198,7 @@ def test_the_bridge_reports_only_the_joined_session_and_nothing_of_its_folder(
     assert sorted(got) == ["claude:c", "codex:j"]
     assert (got["codex:j"]["project"], got["codex:j"]["cwd"]) == ("proj-a", "")
     assert (got["claude:c"]["project"], got["claude:c"]["label"], got["claude:c"]["title"]) == \
-        (COORD, "coordinator", "Plan the week")
+        (COORD, "", "Plan the week")  # its own name (a rename, the tool's title) shows, not "coordinator"
     sent = json.dumps(body)
     assert "/w/diary" not in sent and "/w/notes" not in sent and "diary" not in sent
     assert body["facts"]["git"] == {} and body["folders"] == {}
