@@ -262,8 +262,10 @@ def test_make_key_once(tmp_path):
 
 
 def test_macos_runs_the_same_steps(tmp_path, monkeypatch, capsys):
-    """macOS: no refusal any more; the same key, root answer and block (root's files are under
+    """macOS with CI's test marker: the same key, root answer and block (root's files are under
     /private/etc there); the done line names the Mac's team area."""
+    (tmp_path / "mac-ssh-test").write_text("")
+    monkeypatch.setattr(sc, "MAC_TEST", str(tmp_path / "mac-ssh-test"))
     monkeypatch.setattr(sc, "TEAM_VIEW", "/Users/Shared/kaptyorka")
     monkeypatch.setattr(sc, "make_key", lambda home, run=None: PUB)
     monkeypatch.setattr(sc, "root", lambda cmd, stdin="", **k: ANSWER.replace("known=/etc", "known=/private/etc"))
