@@ -7,6 +7,7 @@ import shlex
 import base64
 import json
 import os
+import re
 import shutil
 import socket
 import struct
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 from kaptyorka import __version__
+from kaptyorka.adapters import orca
 from kaptyorka.adapters.base import (DeliveryError, Session, add_alias, connect_unix, drop_hooks, is_our_hook,
                                      login_output, merge_json, remove_alias, write_atomic)
 
@@ -229,9 +231,81 @@ def thread_title(t: dict) -> str:
     return clean_title(t.get("name"))
 
 
+LOCK = re.compile(r"/thread-writer-locks/([0-9A-Za-z-]{1,64})\.lock$")
+
+
+def _codex_pids() -> List[int]:
+    if sys.platform.startswith("linux"):
+        pids = []
+        for d in os.listdir("/proc"):
+            try:
+                if d.isdigit() and Path(f"/proc/{d}/comm").read_text().strip() == "codex":
+                    pids.append(int(d))
+            except OSError:
+                continue
+        return pids
+    try:
+        r = subprocess.run(["pgrep", "-x", "codex"], capture_output=True, text=True, timeout=TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [int(p) for p in r.stdout.split()]
+
+
+def _held_threads(pid: int) -> List[str]:
+    """The threads a codex process has loaded: an app-server holds
+    $CODEX_HOME/thread-writer-locks/<thread id>.lock open for each (seen on 0.166.0). Its open
+    files from /proc on Linux, lsof elsewhere."""
+    names = []
+    try:
+        if sys.platform.startswith("linux"):
+            for fd in os.listdir(f"/proc/{pid}/fd"):
+                try:
+                    names.append(os.readlink(f"/proc/{pid}/fd/{fd}"))
+                except OSError:
+                    continue
+        else:
+            r = subprocess.run(["lsof", "-a", "-p", str(pid), "-Fn"], capture_output=True,
+                               text=True, timeout=TIMEOUT_S)
+            names = [line[1:] for line in r.stdout.splitlines() if line.startswith("n")]
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return sorted({m.group(1) for n in names for m in [LOCK.search(n)] if m})
+
+
+def chat_thread(pid: int) -> Optional[str]:
+    """The thread of the Orca chat this `codex app-server` serves (orca.py: one process per
+    chat): the oldest thread it holds, since thread ids are UUIDv7, ordered by when they were
+    made, and a subagent's thread is made after its parent's. None before it loaded one."""
+    threads = _held_threads(pid)
+    return threads[0] if threads else None
+
+
+def orca_chats() -> "Dict[str, tuple]":
+    """key -> (orca.Chat, folder) of each Codex process of Orca's chat view."""
+    from kaptyorka.identity import proc_cwd
+
+    out = {}
+    for pid in _codex_pids():
+        c = orca.chat(pid)
+        if not c:
+            continue
+        tid = chat_thread(pid)
+        try:
+            cwd = proc_cwd(pid)
+        except (OSError, StopIteration):
+            continue  # it just exited
+        if tid:
+            out[f"codex:{tid}"] = (c, cwd)
+    return out
+
+
 def session_key(pid: int, cwd: str) -> Optional[str]:
-    """identity.RESOLVERS["codex"]: newest loaded thread in the shim's cwd (the MCP server's
+    """identity.RESOLVERS["codex"]: in Orca's chat view, the thread its own `codex app-server`
+    holds (chat_thread); else the newest loaded thread in the shim's cwd (the MCP server's
     parent is the daemon, not the TUI, so the pid says nothing). None without a daemon."""
+    if orca.chat(pid):
+        tid = chat_thread(pid)
+        return f"codex:{tid}" if tid else None
     try:
         with Rpc(default_socket()) as rpc:
             here = [t for t in _loaded_threads(rpc)
@@ -290,13 +364,15 @@ class CodexAdapter:
             self._state("started")
 
     def sessions(self) -> List[Session]:
+        chats = orca_chats()  # Orca's chat view: an app-server of its own, not the daemon
         try:
             with Rpc(self.socket_path) as rpc:
                 threads = _loaded_threads(rpc)
+            self._state("up")
         except (FileNotFoundError, ConnectionRefusedError):
             self._start_daemon()  # the bridge keeps the daemon running
-            return []
-        self._state("up")
+            threads = []
+        threads = [t for t in threads if f"codex:{t['id']}" not in chats]
         live = {f"codex:{t['id']}" for t in threads}
         out = []
         for t in threads:
@@ -306,6 +382,8 @@ class CodexAdapter:
                                _activity(t.get("status")), cwd=t["cwd"], title=thread_title(t),
                                idle_s=_idle(t.get("updatedAt")), parent=parent, oneshot=oneshot,
                                helper=helper, parent_gone=bool(parent) and parent not in live))
+        for key, (_, cwd) in sorted(chats.items()):
+            out.append(Session(key, self.tool, os.path.basename(cwd.rstrip("/")), "", cwd=cwd))
         return out
 
     def account_limits(self) -> Optional[dict]:
@@ -330,6 +408,11 @@ class CodexAdapter:
         tid = key.partition(":")[2]
         if not tid:
             raise DeliveryError(f"not a codex session key: {key}")
+        chat = orca_chats().get(key)
+        if chat is not None:  # Orca's chat view shows only what Orca sends it
+            if orca.send(chat[0], text):
+                return
+            raise DeliveryError(f"codex session {key}: {orca.PULL}")
         try:
             with Rpc(self.socket_path) as rpc:
                 if tid not in rpc.call("thread/loaded/list", {})["data"]:

@@ -42,7 +42,9 @@ JOIN = types.Tool(  # answered by the shim itself: it saves the choice on this m
     description=("Put this session on the team hub when its folder is no team project. Only "
                  "when the user asked for it. project: a team project to work for, \"\" to "
                  "coordinate sessions across projects (then name a project for notes and work), "
-                 "or \"off\" to leave. Same as /hub team [project] in Claude Code."),
+                 "or \"off\" to leave. Same as /hub team [project] in Claude Code. A message "
+                 "of \"/hub on\" or \"/hub team [project]\" that reaches you as text (an app's "
+                 "chat view, such as Orca's, runs no /hub) is that ask: call this for them."),
     input_schema={"type": "object", "properties": {"project": {"type": "string"}}})
 
 

@@ -109,6 +109,20 @@ def project_of(cwd: str) -> str:
     return repos.resolve(name, cwd, team, offhub.load_repos())
 
 
+def _orca_chat(pid: int) -> bool:
+    from kaptyorka.adapters import orca
+
+    return orca.chat(pid) is not None
+
+
+def is_cursor_agent(argv: List[str], env: Dict[str, str]) -> bool:
+    """The Cursor CLI: its `cursor-agent` (or `agent`) script runs `exec -a "$0" node index.js`
+    with CURSOR_INVOKED_AS set to the name it was run as (Cursor CLI 2026.12.15), so its process
+    is `node` and its argv[0] that name."""
+    name = env.get("CURSOR_INVOKED_AS", "")
+    return name in ("cursor-agent", "agent") and bool(argv) and os.path.basename(argv[0]) == name
+
+
 def _tool(pid: int, comm: str) -> Optional[str]:
     if _session_file(pid).exists():
         return "claude-code"
@@ -119,6 +133,12 @@ def _tool(pid: int, comm: str) -> Optional[str]:
         return "kimi"
     if "cursor" in name.lower():
         return "cursor"
+    if name == "node":
+        from kaptyorka.adapters import orca
+
+        got = orca.process(pid)
+        if got and is_cursor_agent(*got):
+            return "cursor"
     return None
 
 
@@ -161,6 +181,9 @@ def _identify(machine: str, pid: int, workspace: Optional[str]) -> Optional[Iden
         tool_pid, tool = int(os.environ["OPENCODE_PID"]), "opencode"  # set for OpenCode's MCP servers
     if tool == "claude-code":
         cwd = json.loads(_session_file(tool_pid).read_text())["cwd"]
+    elif tool in ("codex", "cursor") and _orca_chat(tool_pid):
+        # Orca's chat view: the chat's own process, in its folder (codex app-server, cursor-agent)
+        cwd = (workspace if tool == "cursor" else None) or proc_cwd(tool_pid)
     elif tool == "cursor":
         cwd = workspace or os.getcwd()
     elif tool in ("codex", "kimi"):

@@ -41,6 +41,7 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
+from kaptyorka.adapters import orca
 from kaptyorka.adapters.base import DeliveryError, Session, is_our_hook, merge_json, write_atomic
 
 TITLE = "kimi-code"  # the process title Kimi sets (apps/kimi-code/src/constant/app.ts)
@@ -564,8 +565,10 @@ class KimiAdapter:
             state = _load(folder / "state.json") if folder else {}
             act, idle_s, write_s = activity({**rec, "sid": sid}, self.dir, now)
             title = session_title(state, clean_title(rec.get("title")))
-            # one kimi process showing one session, in a terminal: SIGTERM ends just it
-            closable = per_pid[rec["pid"]] == 1 and _comm(rec["pid"]) == TITLE
+            # one kimi process showing one session, in a terminal: SIGTERM ends just it; never
+            # an app's chat (Orca's chat view runs `kimi acp`, orca.py)
+            closable = (per_pid[rec["pid"]] == 1 and _comm(rec["pid"]) == TITLE
+                        and not orca.chat(rec["pid"]))
             out.append(Session(f"kimi:{sid}", self.tool, os.path.basename(cwd.rstrip("/")), act,
                                cwd=cwd, title=title, idle_s=idle_s, write_s=write_s,
                                closable=closable))
@@ -583,6 +586,14 @@ class KimiAdapter:
         return out
 
     def deliver(self, key: str, text: str) -> None:
+        """Pull only, except a session alone in a process of Orca's chat view (`kimi acp`,
+        orca.py), which gets the message through Orca at once."""
+        sid = key.partition(":")[2]
+        live = _live(load_records()) if valid_id(sid) else {}
+        pid = live.get(sid, {}).get("pid")
+        if pid and sum(1 for r in live.values() if r.get("pid") == pid) == 1:
+            if orca.send(orca.chat(pid), text):
+                return
         raise DeliveryError("kimi: pull only; its Stop hook brings the message at the end of"
                             " the session's next turn")
 

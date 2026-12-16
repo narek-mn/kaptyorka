@@ -1,9 +1,13 @@
-"""Cursor: pull only. Its hooks fetch the brief; there is no way to push into a chat."""
+"""Cursor: pull only, except in Orca's chat view. Its hooks fetch the brief; there is no way to
+push into a chat of Cursor itself. A chat of Orca's chat view (one `cursor-agent acp` process,
+orca.py) gets the message through Orca, when it is the only one in its folder: the key names the
+folder, not the chat."""
 import shlex
 import shutil
 from pathlib import Path
 from typing import Callable, List, Optional
 
+from kaptyorka.adapters import orca
 from kaptyorka.adapters.base import DeliveryError, Session, drop_hooks, is_our_hook, merge_json, write_atomic
 
 # (Cursor hook event, our command name, extra fields); beforeSubmitPrompt answers /hub.
@@ -47,6 +51,18 @@ class CursorAdapter:
         return []  # presence comes from the shim
 
     def deliver(self, key: str, text: str) -> None:
+        from kaptyorka.identity import is_cursor_agent, proc_cwd
+
+        path = key.split(":", 2)[2] if key.count(":") >= 2 else ""
+        here = []
+        for pid, c in orca.chats(lambda argv, env: is_cursor_agent(argv, env)).items():
+            try:
+                if path and proc_cwd(pid) == path:
+                    here.append(c)
+            except (OSError, StopIteration):
+                continue  # it just exited
+        if len(here) == 1 and orca.send(here[0], text):
+            return
         raise DeliveryError("cursor: pull only")
 
     def configure(self, kaptyorka: str) -> List[str]:

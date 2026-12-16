@@ -13,6 +13,7 @@ import pytest
 
 from helpers import write_session_file
 from kaptyorka import identity, paths
+from kaptyorka.adapters import orca
 from kaptyorka.adapters.base import DeliveryError, Session
 from kaptyorka.adapters.claude import CLAUDE_CODE_TESTED, ClaudeAdapter
 
@@ -499,7 +500,6 @@ def test_push_to_a_terminal_session_with_other_flags_still_goes_in(home, sock_di
         child.wait()
 
 
-@pytest.mark.skipif(not Path("/proc/self/environ").exists(), reason="needs /proc")
 @pytest.mark.parametrize("answer, delivered", [('{"ok": true, "result": {"status": "accepted"}}', True),
                                                ('{"ok": false, "error": {"code": "x"}}', False)])
 def test_an_orca_chat_gets_the_message_through_orcas_own_send(home, sock_dir, tmp_path, answer, delivered):
@@ -522,7 +522,7 @@ def test_an_orca_chat_gets_the_message_through_orcas_own_send(home, sock_dir, tm
         else:
             with pytest.raises(DeliveryError, match="pull only"):
                 ClaudeAdapter(home).deliver(key, "hello\nteam")
-        assert got.read_text() == f"agent\nsend\n{chat}\nhello\nteam\n--json\n"
+        assert got.read_text() == f"agent\nsend\n--id={chat}\n--text=hello\nteam\n--json\n"
         assert srv.lines() == []  # never also into the socket
     finally:
         child.kill()
@@ -530,12 +530,10 @@ def test_an_orca_chat_gets_the_message_through_orcas_own_send(home, sock_dir, tm
 
 
 def _started(child):
-    """Wait until the child's /proc shows its own argv (not the forking test's)."""
+    """Wait until the child shows its own argv (not the forking test's)."""
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
-        try:
-            if b"time.sleep" in Path(f"/proc/{child.pid}/cmdline").read_bytes():
-                return
-        except OSError:
-            pass
+        got = orca.process(child.pid)
+        if got and any("time.sleep" in a for a in got[0]):
+            return
         time.sleep(0.02)

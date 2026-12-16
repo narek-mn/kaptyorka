@@ -29,7 +29,8 @@ from kaptyorka import paths
 
 ENV = "KAPTYORKA_HUB"
 TEAM = "team.json"  # the team projects the hub last named, saved by the bridge
-COME_BACK = "this session is off the hub; type /hub on to come back"
+COME_BACK = ("this session is off the hub (in an app's chat view where /hub does not run, such as"
+             " Orca's, a new chat starts on the hub); type /hub on to come back")
 KEEP_S = 90 * 86400  # another tool's choice outlives a finished session by this much
 SESSION_KEY = "KAPTYORKA_SESSION_KEY"  # set by kaptyorka's Codex and Cursor hooks for /hub
 OPENCODE_SESSION = "KAPTYORKA_OPENCODE_SESSION"  # set by kaptyorka's OpenCode plugin

@@ -49,6 +49,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
+from kaptyorka.adapters import orca
 from kaptyorka.adapters.base import (DeliveryError, Session, add_alias, login_output, merge_json,
                                      remove_alias, write_atomic)
 
@@ -659,7 +660,50 @@ def _ended(pid: int) -> bool:
 
 
 def _tuis() -> List[int]:
-    return [p for p in _opencode_pids() if not _is_service(p)]
+    """OpenCode's terminal windows: not a `serve` and not a process of an app's chat view."""
+    return [p for p in _opencode_pids() if not _is_service(p) and not orca.chat(p)]
+
+
+def _orca_chats() -> Dict[int, "orca.Chat"]:
+    """pid -> the Orca chat each OpenCode process of Orca's chat view serves (orca.py). On
+    OpenCode 1 that is `opencode acp`, which listens like a TUI (`--port`, default 0; seen on
+    1.19.5). On OpenCode 2 `opencode acp` is only a client: it starts a private
+    `opencode serve --stdio --port 0` with a random OPENCODE_PASSWORD (Basic auth, user
+    opencode) and the chat's environment, never the background service (sst/opencode v2.4.1
+    packages/cli/src/commands/handlers/acp.ts, services/standalone.ts)."""
+    out = {}
+    for pid in _opencode_pids():
+        c = orca.chat(pid)
+        if c:
+            out[pid] = c
+    return out
+
+
+def _private(pid: int, port: int) -> Optional[Dict[str, str]]:
+    """The address and auth of an Orca chat's OpenCode 2 private server, like service(); None
+    when it has no password in its environment. The password is used for this call only."""
+    got = orca.process(pid)
+    password = got[1].get("OPENCODE_PASSWORD") if got else None
+    if not password:
+        return None
+    token = base64.b64encode(f"opencode:{password}".encode()).decode()
+    return {"url": f"http://127.0.0.1:{port}", "Authorization": f"Basic {token}"}
+
+
+def _chat_key(pid: int) -> "tuple[Optional[str], Optional[Dict[str, str]], str]":
+    """(key, private server or None, folder) of the session an Orca chat process shows: like a
+    window's, the newest top-level session in its folder since the process started."""
+    from kaptyorka.identity import proc_cwd
+
+    ports = _listen_ports(pid)
+    if not ports:
+        return None, None, ""  # OpenCode 2's `opencode acp`: its private server answers
+    cwd = proc_cwd(pid)
+    if _is_service(pid):
+        svc = _private(pid, ports[0])
+        return (_v2_newest(svc, pid, cwd) if svc else None), svc, cwd
+    row = _newest_row(pid, ports[0], cwd)
+    return ("opencode:" + row["id"] if row else None), None, cwd
 
 
 def _is_service(pid: int) -> bool:
@@ -768,12 +812,10 @@ def find_ports() -> Dict[int, int]:
 
 
 def _auth(pid: int) -> Dict[str, str]:
-    """Basic auth if the TUI was started with OPENCODE_SERVER_PASSWORD (Linux only)."""
-    try:
-        raw = Path(f"/proc/{pid}/environ").read_bytes()
-    except OSError:
-        return {}
-    env = dict(v.split("=", 1) for v in raw.decode(errors="replace").split("\0") if "=" in v)
+    """Basic auth if the TUI was started with OPENCODE_SERVER_PASSWORD (Linux and macOS: the
+    environment of this user's own process, orca.process)."""
+    got = orca.process(pid)
+    env = got[1] if got else {}
     if not env.get("OPENCODE_SERVER_PASSWORD"):
         return {}
     user = env.get("OPENCODE_SERVER_USERNAME") or "opencode"
@@ -984,7 +1026,12 @@ class OpenCodeAdapter:
         out, shown, unread = [], {}, set()
         ports = self.find_ports()
         claims = _claims(ports)
+        chats = _orca_chats()
         for pid, port in ports.items():
+            if pid in chats and _is_service(pid):  # OpenCode 2 in Orca's chat view
+                s = self._chat_session(pid)
+                out += [s] if s else []
+                continue
             try:
                 cwd = proc_cwd(pid)
                 row = _newest_row(pid, port, cwd, frozenset(v for p, v in claims.items() if p != pid))
@@ -1004,7 +1051,8 @@ class OpenCodeAdapter:
                 out.append(Session("opencode:" + row["id"], self.tool,
                                    os.path.basename(cwd.rstrip("/")), act, cwd=cwd,
                                    title=session_title(row.get("title")),
-                                   idle_s=idle_s, write_s=write_s, closable=not _is_service(pid)))
+                                   idle_s=idle_s, write_s=write_s,
+                                   closable=not _is_service(pid) and pid not in chats))
         # two windows in one folder can map to the same chat (the newest-chat guess): closing
         # it would end both, so end() refuses and no x is offered
         windows: Dict[str, int] = {}
@@ -1034,6 +1082,11 @@ class OpenCodeAdapter:
                 cwd = note["directory"]
                 # its window proven (end()): closable; a guessed or an app's session is not
                 out.append(replace(self._v2_session(svc, key, cwd), closable=pid in tuis))
+        for pid in _orca_chats():  # an app's chat view: its own private server, not the service
+            s = self._chat_session(pid)
+            if s and s.key not in seen:
+                seen.add(s.key)
+                out.append(s)
         for pid in tuis:
             if pid in opened:
                 continue
@@ -1056,6 +1109,30 @@ class OpenCodeAdapter:
                                title=title, idle_s=idle_s, write_s=write_s))
         self.ended_keys = self._ended(out)
         return out
+
+    def _chat_session(self, pid: int) -> Optional[Session]:
+        """The session of an Orca chat's OpenCode 2 private server, not closable from the page
+        (no terminal window: the app owns the process)."""
+        try:
+            key, svc, cwd = _chat_key(pid)
+            if not key or not svc:
+                return None
+            return self._v2_session(svc, key, cwd)
+        except (OSError, ValueError, TypeError, KeyError, StopIteration, IndexError,
+                AttributeError, http.client.HTTPException, subprocess.SubprocessError):
+            return None  # it just exited
+
+    def _chat_of(self, key: str) -> Optional["orca.Chat"]:
+        """The Orca chat whose process shows this session, if one does."""
+        for pid, c in _orca_chats().items():
+            try:
+                if _chat_key(pid)[0] == key:
+                    return c
+            except (OSError, ValueError, TypeError, KeyError, StopIteration, IndexError,
+                    AttributeError, http.client.HTTPException, subprocess.SubprocessError,
+                    NeedsPassword):
+                continue
+        return None
 
     def _v2_session(self, svc: Dict[str, str], key: str, cwd: str) -> Session:
         (idle_s, act, write_s), title = _v2_info(svc, key.partition(":")[2])
@@ -1080,7 +1157,7 @@ class OpenCodeAdapter:
         claims = _claims(ports)
         for pid, port in ports.items():
             try:
-                if _is_service(pid):
+                if _is_service(pid) or orca.chat(pid):  # no terminal window
                     continue
                 row = _newest_row(pid, port, proc_cwd(pid),
                                   frozenset(v for p, v in claims.items() if p != pid))
@@ -1123,6 +1200,11 @@ class OpenCodeAdapter:
         sid = key.partition(":")[2]
         if not valid_id(sid):
             raise DeliveryError(f"not an OpenCode session id: {key}")
+        chat = self._chat_of(key)
+        if chat is not None:  # Orca's chat view shows only what Orca sends it
+            if orca.send(chat, text, self.run):
+                return
+            raise DeliveryError(f"opencode session {key}: {orca.PULL}")
         svc = service()
         if svc:
             try:

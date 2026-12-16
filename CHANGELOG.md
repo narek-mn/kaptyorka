@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Every tool in Orca's chat view stays on the hub and gets messages at once** (Linux and macOS). Orca's chat view starts each tool's own app protocol, one process per chat (`claude --input-format stream-json`, `codex app-server`, `opencode acp`, `kimi acp`, `cursor-agent acp`), not its terminal UI, so the bridge did not see most of them: a chat showed on the hub only right after `join_team` and messages to it waited ("last seen 60 s ago"). Now the bridge lists such a chat for as long as its process runs, under the same key its MCP connection uses (no second row), and hands a hub message to it through Orca's own `orca agent send`, for Claude, Codex, OpenCode (1 and 2), Kimi and Cursor. When Orca does not accept it, the message waits on the hub for the chat's next turn, as before. Orca's chat processes are told apart by the environment Orca gives them (read only from your own processes); the OpenCode 2 background service and terminal windows work as before. A chat of the app is never closed from the hub page. Cursor: pushed only when it is the only Cursor chat in its folder. Kimi in Orca: listed only if Kimi runs kaptyorka's hooks there (not seen yet).
+- `/hub on` typed in an app's chat view, which runs no slash commands, now makes the agent call `join_team`; the "off the hub" line says that a new chat there starts on the hub.
+- Known limit, now for all five tools in Orca's chat view: `orca agent send` takes the message only as a command-line argument (no stdin or file), so while it runs (well under a second) another local account on the same team machine could read that message's text (`/proc` on Linux, `ps` on macOS).
+
 ## 0.14.0
 
 - Personal laptop, Linux: **the SSH host `box` is set up by the install and by `kaptyorka join`** (as you: your key and `~/.ssh/config`), with one line, `Apps (Orca, Codex): add SSH host  box`. A step that cannot run (offline, sudo refused, a symlinked `~/.ssh/config`, no `ssh-keygen`) says one warning line; the install or join still succeeds. `kaptyorka ssh --remove` now sticks: install, join, repair and updates leave the host off until you run `kaptyorka ssh`.

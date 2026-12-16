@@ -189,6 +189,12 @@ DEPS: Tuple[Dep, ...] = (
         " more than one V1 window maps to is never closed",
         "closing an OpenCode terminal window's session from the page", "", "", False,
         probed=False),
+    Dep("opencode.acp", "opencode",
+        "Orca's chat view runs `opencode acp` (orca.py): on 1.19.5 it listens like a TUI (--port,"
+        " default 0; seen by hand); on 2.4.1 it starts a private `opencode serve --stdio --port 0`"
+        " with OPENCODE_PASSWORD (user opencode) and its own environment, never the background"
+        " service (packages/cli/src/commands/handlers/acp.ts, services/standalone.ts)",
+        "OpenCode sessions in Orca's chat view", "", "", False, probed=False),
     # Codex
     Dep("codex.version", "codex", "`codex --version` prints `codex-cli X.Y.Z`",
         "the tool version in machine facts", "`codex --version` output changed",
@@ -211,6 +217,11 @@ DEPS: Tuple[Dep, ...] = (
         "an account at its Codex usage limit", "", "", False, probed=False),
     Dep("codex.turn_start", "codex", "app-server turn/start {threadId, input} on a loaded thread",
         "push into a session", "", "", False, probed=False),
+    Dep("codex.thread_lock", "codex",
+        "an app-server holds $CODEX_HOME/thread-writer-locks/<thread id>.lock open for each"
+        " loaded thread, and thread ids are UUIDv7 (seen by hand on 0.166.0)",
+        "Codex sessions in Orca's chat view (a `codex app-server` of their own)", "", "", False,
+        probed=False),
     # Kimi Code (adapters/kimi.py). Documented and so not here: KIMI_CODE_HOME, config.toml
     # [[hooks]] and their stdin (session_id, cwd, session_title), mcp.json, sessions/<workspace
     # id>/<session id>/, the Stop hook's block starting a new turn.
