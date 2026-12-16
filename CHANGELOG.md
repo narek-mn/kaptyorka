@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.0
 
 - **No more coordinators and no `/hub team`.** On a team machine every session is a regular session, in any folder: a folder that is no team project is reported like a team project's folder (its folder name, or the registered project its git remote names; its path, git activity and its own name), not as a nameless `coordinator`. The hub allows this only for a device its own record says is shared (a team machine, or a device marked shared; never a personal laptop's device, never on the bridge's word); other devices' non-team folders are still dropped. On a personal computer a personal folder can no longer get on the hub in any way: `/hub team [project]` (Codex `$hub team`), the `join_team` tool and the hub's `/bridge/join-team` are gone; the guide, the hints and a refused tool call say to open the agent in the team project's folder instead (a team machine, or your own copy in the box). Old `/hub team` choices (`~/.kaptyorka/team/`) are never read and are removed at the bridge's next heartbeat; old `(team)` rows on the hub age out. `/hub off` and `/hub on` work as before; `/hub`, `$hub` and the OpenCode and Cursor `/hub` texts are rewritten at the bridge's next start. Risk: an account marked shared before 0.9.7 counts as shared, so a personal computer wrongly marked shared now sends its folders' paths and git activity; check the shared marks before updating.
 
